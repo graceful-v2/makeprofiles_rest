@@ -221,9 +221,10 @@ public class CreditsServiceImpl implements CreditsService {
 		boolean status = false;
 
 		try {
-			resumeTemplateRepository.updateNickName(resumeTemplateDto.getId(), resumeTemplateDto.getNickName());
-
-			status = true;
+			if (resumeTemplateDto.getNickName() == null || resumeTemplateDto.getNickName().isBlank()
+                    || resumeTemplateDto.getNickName().length() > 50) return false;
+            status = resumeTemplateRepository.updateOwnedNickName(resumeTemplateDto.getId(),
+                    resumeTemplateDto.getNickName().strip(), userId) == 1;
 
 		} catch (Exception e) {
 			logger.error("Service :: saveNickName :: Exception :: " + e.getMessage());

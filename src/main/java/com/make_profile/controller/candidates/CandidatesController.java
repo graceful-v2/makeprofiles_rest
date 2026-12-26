@@ -36,6 +36,14 @@ public class CandidatesController {
     @Autowired
     HttpServletRequest httpRequest;
 
+    private void requireOwnedCandidate(Long candidateId) {
+        var principal = httpRequest.getUserPrincipal();
+        CandidateDto owned = principal == null ? null : candidateService.getCandidateById(principal.getName());
+        if (candidateId == null || owned == null || !candidateId.equals(owned.getId())) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+    }
+
     @PostMapping("/create")
     public ResponseEntity<?> createCandidate(@RequestBody CandidateDto candidateDto,
                                              @RequestHeader("username") String username, @RequestHeader("userid") Long userid) {
@@ -56,7 +64,7 @@ public class CandidatesController {
     public ResponseEntity<?> getCandidateById() {
         logger.debug("Controller :: getCandidateById :: Entered");
 
-        String userName = httpRequest.getHeader("userName");
+        String userName = httpRequest.getUserPrincipal() == null ? null : httpRequest.getUserPrincipal().getName();
         CandidateDto candidateById = null;
 
         if (userName != null) {
@@ -68,10 +76,17 @@ public class CandidatesController {
         return new ResponseEntity<>(candidateById, HttpStatus.OK);
     }
 
+    @GetMapping("/{id:[0-9]+}")
+    public ResponseEntity<?> byOwnedId(@org.springframework.web.bind.annotation.PathVariable Long id) {
+        requireOwnedCandidate(id);
+        return getCandidateById();
+    }
+
     @PostMapping("/upload-image")
     public ResponseEntity<?> uploadCandidateImage(@ModelAttribute CandidateImageDto candidateImageDto) {
         logger.debug("Controller :: uploadCandidateImage :: Entered");
 
+        requireOwnedCandidate(candidateImageDto.getCandidateId());
         byte[] uploadCandidateImagId = candidateService.uploadCandidateImage(candidateImageDto);
 
         logger.debug("Controller :: uploadCandidateImage :: Exited");
@@ -83,6 +98,7 @@ public class CandidatesController {
     public ResponseEntity<?> getCandidateImage(@RequestParam("candidateId") Long candidateId) {
         logger.debug("Controller :: getCandidateImage :: Entered");
 
+        requireOwnedCandidate(candidateId);
         byte[] uploadCandidateImagId = candidateService.getCandidateImage(candidateId);
 
         logger.debug("Controller :: getCandidateImage :: Exited");
@@ -96,6 +112,11 @@ public class CandidatesController {
             @RequestHeader("username") String username) {
         logger.debug("Controller :: saveAdditionalDetails :: Entered");
 
+        requireOwnedCandidate(candidateAdditionalDetailsDto.getCandidateId());
+        var owner = candidateService.getCandidateById(httpRequest.getUserPrincipal().getName());
+        if (!java.util.Objects.equals(owner.getMobileNumber(), candidateAdditionalDetailsDto.getMobileNumber())) {
+            return ResponseEntity.badRequest().build();
+        }
         boolean createCandidateDto = candidateService.saveAdditionalDetails(candidateAdditionalDetailsDto);
 
         logger.debug("Controller :: saveAdditionalDetails :: Exited");
@@ -104,10 +125,15 @@ public class CandidatesController {
     }
 
     @GetMapping("/by_mobile")
-    public ResponseEntity<?> getAdditionalDetails(@PathParam("mobile") String mobile) {
+    public ResponseEntity<?> getAdditionalDetails(@RequestParam("mobile") String mobile) {
         logger.debug("Controller :: getAdditionalDetails :: Entered");
 
-        CandidateAdditionalDetailsDto candidateDetails = candidateService.getCandidateDetails(mobile.trim());
+        var principal = httpRequest.getUserPrincipal();
+        CandidateDto owned = principal == null ? null : candidateService.getCandidateById(principal.getName());
+        if (owned == null || !mobile.strip().equals(owned.getMobileNumber())) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+        CandidateAdditionalDetailsDto candidateDetails = candidateService.getCandidateDetails(mobile.strip());
 
         logger.debug("Controller :: getAdditionalDetails :: Exited");
 
@@ -129,6 +155,7 @@ public class CandidatesController {
                                                                       @RequestHeader("username") String username, @RequestHeader("userid") Long userid) {
         logger.debug("Controller :: checkCandidateExitsDetailsWihtNewDetails :: Entered");
 
+        requireOwnedCandidate(candidateDto.getId());
         boolean status = candidateService.checkCandidateExistDetails(candidateDto, username);
 
         logger.debug("Controller :: checkCandidateExitsDetailsWihtNewDetails :: Exited");
@@ -142,6 +169,7 @@ public class CandidatesController {
     ) {
         logger.debug("Controller :: getCandidateResumeByteArray :: Entered");
 
+        if (candidateDto.getId() != null) requireOwnedCandidate(candidateDto.getId());
         byte[] status = candidateService.candidateResumeByteArray(candidateDto,additionalDetails);
 
         logger.debug("Controller :: getCandidateResumeByteArray :: Exited");
@@ -156,6 +184,7 @@ public class CandidatesController {
     public ResponseEntity<?> removeCandidateImage(@RequestParam("candidateId") String candidateId) {
         logger.debug("Controller :: removeCandidateImage :: Entered");
 
+        requireOwnedCandidate(Long.valueOf(candidateId));
         candidateService.removeCandidateImage(Long.valueOf(candidateId));
 
         logger.debug("Controller :: removeCandidateImage :: Exited");

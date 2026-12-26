@@ -40,66 +40,27 @@ public class GeneratePdfListenerServiceImpl implements GeneratePdfListernerRespo
 
     @Autowired
     CreditsRepository creditsRepository;
+    @Autowired
+    LegacyPdfAccess legacyJobs;
 
 
     @Override
     public ResponcePdfDto generatePdfBytesByRabbitMQ(String jobId) {
-        logger.debug("Service :: generatePdfBytesByRabbitMQ :: Extered");
-
-        byte[] responseByte = null;
-        ResponcePdfDto responcePdf = new ResponcePdfDto();
-        try {
-            responseByte = generatedPdfs.get(jobId);
-
-            responcePdf.setResumePdf(Optional.ofNullable(responseByte).orElse(new byte[0]));
-
-        } catch (Exception e) {
-            logger.error("Service :: generatePdfBytesByRabbitMQ :: Exception :: " + e.getMessage());
-        }
-        logger.debug("Service :: generatePdfBytesByRabbitMQ :: Exited");
-
-        return responcePdf;
+        ResponcePdfDto result = new ResponcePdfDto();
+        result.setResumePdf(legacyJobs.previewBytes(jobId));
+        return result;
     }
+
 
     @Override
     public ResponcePdfDto generateResumeUsingByte(String jobId, String templateName, Long userId) throws MakeProfileException {
-        logger.debug("Service :: generateResumeUsingByte :: Extered");
-
-        byte[] responseByte = null;
-        ResponcePdfDto responcePdf = new ResponcePdfDto();
-        try {
-            CreditsEntity findCreditsByUserId = creditsRepository.findCreditsByUserId(userId);
-
-            if (Objects.nonNull(findCreditsByUserId) && Math.round(findCreditsByUserId.getCreditAvailable()) <= 0) {
-                findCreditsByUserId = null;
-                throw new MakeProfileException(CommonConstants.MP_0016);
-            }
-            findCreditsByUserId = null;
-            Path file = Paths.get(CommonConstants.PDF_SAVED_LOCATION + jobId + ".pdf");
-
-            if (Files.exists(file)) {
-                byte[] pdfBytes = Files.readAllBytes(file);
-                responcePdf.setResumePdf(pdfBytes);
-            }
-
-            // Remove credits for generating resume
-            ResumeTemplateDto resumeTemplateDto = new ResumeTemplateDto();
-
-            resumeTemplateDto.setTemplateName(templateName);
-            creditsService.useCredit(resumeTemplateDto, userId);
-            resumeTemplateDto = null;
-        } catch (MakeProfileException e) {
-            logger.error("Service :: generateResumeHtmlContent :: MakeProfileException :: " + e.getMessage());
-            throw e;
-        } catch (Exception e) {
-            logger.error("Service :: generateResumeUsingByte :: Exception :: " + e.getMessage());
-        }
-        logger.debug("Service :: generateResumeUsingByte :: Exited");
-
-        return responcePdf;
+        ResponcePdfDto result = new ResponcePdfDto();
+        result.setResumePdf(legacyJobs.purchase(jobId));
+        return result;
     }
 
-    @RabbitListener(queues = "pdf_response_queues", ackMode = "MANUAL")
+
+    @RabbitListener(queues = "pdf_response_queues", ackMode = "MANUAL", autoStartup = "${MAKEPROFILES_LEGACY_PDF_LISTENER_ENABLED:true}")
     public void receivePdfResponse(Message message, Channel channel) {
 
         logger.debug("Service :: receivePdfResponse :: Entered");

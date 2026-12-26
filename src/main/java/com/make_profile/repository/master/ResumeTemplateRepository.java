@@ -26,5 +26,10 @@ public interface ResumeTemplateRepository extends JpaRepository<ResumeTemplatesE
 	@Modifying
 	@Query(value = "update resume_template set nick_name = :nickName where id =:id ", nativeQuery = true)
 	 void updateNickName(@Param("id") Long id,@Param("nickName") String nickName);
-
+    @Modifying
+    @Query(value = """
+            UPDATE resume_template t JOIN credits c ON t.credit_id=c.id
+            SET t.nick_name=:name WHERE t.id=:id AND c.user_id=:owner
+            """, nativeQuery = true)
+    int updateOwnedNickName(@Param("id") Long id, @Param("name") String name, @Param("owner") Long owner);
 }

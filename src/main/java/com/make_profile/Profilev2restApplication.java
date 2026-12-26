@@ -56,7 +56,9 @@ public class Profilev2restApplication {
 		RestTemplate restTemplate = builder.setConnectTimeout(Duration.ofSeconds(180))
 				.setReadTimeout(Duration.ofSeconds(180)).build();
 		restTemplate.getInterceptors().add((request, body, execution) -> {
-			request.getHeaders().add("Authorization", "Bearer " + environmentConfigService.getOpenAiKey());
+			if ("api.openai.com".equalsIgnoreCase(request.getURI().getHost())) {
+                request.getHeaders().setBearerAuth(environmentConfigService.getOpenAiKey());
+            }
 			return execution.execute(request, body);
 		});
 		return restTemplate;

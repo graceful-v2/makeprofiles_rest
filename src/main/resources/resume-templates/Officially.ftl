@@ -428,7 +428,9 @@
 
           <#if edu.qualificationStartYear?? || edu.qualificationEndYear??>
             <div>
-              ${extractmonth(edu.qualificationStartYear)}   &#8211;
+              <#if edu.qualificationStartYear?has_content>
+                ${extractmonth(edu.qualificationStartYear)} <#if edu.qualificationEndYear?has_content>&#8211;</#if>
+              </#if>
               <#if edu.qualificationEndYear?has_content>
                 ${extractmonth(edu.qualificationEndYear)}
               <#else>Present</#if>

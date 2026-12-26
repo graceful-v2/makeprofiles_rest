@@ -413,7 +413,8 @@ public class CreateResumeTemplateTemplateServiceImpl implements CreateResumeTemp
 
                 // add photo to the resume
 
-                imageLocation = candidateImageRepository.getImageLocationByCandidateId(candidate.getId());
+                imageLocation = candidate.getId() == null ? null :
+                        candidateImageRepository.getImageLocationByCandidateId(candidate.getId());
 
                 if (Objects.nonNull(imageLocation) && !imageLocation.isEmpty()) {
 
@@ -1220,7 +1221,8 @@ public class CreateResumeTemplateTemplateServiceImpl implements CreateResumeTemp
 
                 // add photo to the resume
 
-                imageLocation = candidateImageRepository.getImageLocationByCandidateId(candidate.getId());
+                imageLocation = candidate.getId() == null ? null :
+                        candidateImageRepository.getImageLocationByCandidateId(candidate.getId());
 
                 if (Objects.nonNull(imageLocation) && !imageLocation.isEmpty()) {
 

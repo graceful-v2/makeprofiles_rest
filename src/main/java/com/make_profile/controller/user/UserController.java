@@ -54,10 +54,13 @@ public class UserController extends BaseController {
 	}
 
 	@GetMapping("/get_user/{userName}")
-	public ResponseEntity<?> getUserByUserName(@PathVariable String userName) {
+	public ResponseEntity<?> getUserByUserName(@PathVariable String userName, java.security.Principal principal) {
 		logger.debug("Controller :: getUserByUserName :: Entered");
 
-		UserDto user = userService.getUserByUserName(userName);
+		if (principal == null || !principal.getName().equalsIgnoreCase(userName)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        UserDto user = userService.getUserByUserName(userName);
 
 		logger.debug("Controller :: getUserByUserName :: Exited");
 		return new ResponseEntity<>(user, HttpStatus.OK);
@@ -69,7 +72,11 @@ public class UserController extends BaseController {
 			throws MakeProfileException {
 		logger.debug("Controller :: updateUser :: Entered");
 
-		userDto.setUserName(userName);
+		var currentUser = userService.getUserByUserName(userName);
+        if (currentUser == null) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        userDto.setId(currentUser.getId());
+        userDto.setSignInAccess(currentUser.getSignInAccess());
+        userDto.setUserName(userName);
 		boolean status = userService.updateUser(userDto, userName);
 
 		logger.debug("Controller :: updateUser :: Exited");
@@ -104,7 +111,11 @@ public class UserController extends BaseController {
 			throws MakeProfileException {
 		logger.debug("Controller :: updatePassword :: Entered");
 
-		userDto.setUserName(userName);
+		var currentUser = userService.getUserByUserName(userName);
+        if (currentUser == null) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        userDto.setId(currentUser.getId());
+        userDto.setSignInAccess(currentUser.getSignInAccess());
+        userDto.setUserName(userName);
 		boolean status = userService.updatePassword(userDto);
 
 		logger.debug("Controller :: updatePassword :: Exited");

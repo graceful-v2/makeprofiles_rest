@@ -119,6 +119,7 @@ public class CandidatesServiceimpl implements CandidateService {
                 candidateEntity.setModifiedUser(candidateDto.getCreatedUser());
             } else {
                 candidateEntity = modelMapper.map(candidateDto, CandidateEntity.class);
+                candidateEntity.setId(null);
                 candidateEntity.setCreatedUserName(Username);
                 candidateEntity.setCreatedUser(candidateDto.getCreatedUser());
                 candidateEntity.setCreatedDate(LocalDateTime.now());
@@ -130,7 +131,7 @@ public class CandidatesServiceimpl implements CandidateService {
             // save candidate in history
             saveCandidateInHistory(candidateDto, Username, ResponceCandidateEntity.getId());
 
-            saveCandidateInHurecomv2(candidateDto);
+            if (shareProfile(Username)) saveCandidateInHurecomv2(candidateDto);
 
             candidateResponseDto = modelMapper.map(ResponceCandidateEntity, CandidateDto.class);
 
@@ -287,6 +288,17 @@ public class CandidatesServiceimpl implements CandidateService {
 
     }
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate sharingDb;
+
+    private boolean shareProfile(String username) {
+        Integer matches = sharingDb.queryForObject("""
+                SELECT COUNT(*) FROM mp_profile_visibility p JOIN user u ON u.id=p.user_id
+                WHERE u.user_name=? AND p.recruiter_visible=true
+                """, Integer.class, username);
+        return matches != null && matches == 1;
+    }
+
     public void saveCandidateInHurecomv2(CandidateDto candidateDto) {
         logger.debug("Service :: saveCandidateInHurecomv2 :: Entered");
 
@@ -333,13 +345,13 @@ public class CandidatesServiceimpl implements CandidateService {
 
                     candidateAdditionalDetailsRepository.save(detailsEntity);
 
-                    updateHurecomV2CandidateDetails(candidateAdditionalDetailsDto);
+                    if (shareCurrentProfile()) updateHurecomV2CandidateDetails(candidateAdditionalDetailsDto);
                 } else {
                     detailsEntity = modelMapper.map(candidateAdditionalDetailsDto, CandidateAdditionalDetailsEntity.class);
 
                     candidateAdditionalDetailsRepository.save(detailsEntity);
 
-                    updateHurecomV2CandidateDetails(candidateAdditionalDetailsDto);
+                    if (shareCurrentProfile()) updateHurecomV2CandidateDetails(candidateAdditionalDetailsDto);
 
                 }
                 status = true;
@@ -373,6 +385,11 @@ public class CandidatesServiceimpl implements CandidateService {
         return candidateAdditionalDetailsDto;
     }
 
+
+    private boolean shareCurrentProfile() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && shareProfile(auth.getName());
+    }
 
     public void updateHurecomV2CandidateDetails(CandidateAdditionalDetailsDto candidateAdditionalDetailsDto) {
         logger.debug("Service :: updateHurecomV2CandidateDetails :: Entered");

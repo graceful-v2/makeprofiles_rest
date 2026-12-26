@@ -1,0 +1,7 @@
+{
+  "name": "makeprofiles-career-pdf",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test", "start": "node worker.mjs"},
+  "dependencies": {"amqplib": "^0.10.9", "playwright": "^1.58.0"}
+}

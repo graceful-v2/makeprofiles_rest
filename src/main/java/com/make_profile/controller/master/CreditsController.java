@@ -46,7 +46,7 @@ public class CreditsController extends BaseController {
 
 	@PostMapping("/redeem")
 	public ResponseEntity<?> useCredits(@RequestBody ResumeTemplateDto resumeTemplateDto,
-			@RequestParam("userId") String userId) {
+			@RequestHeader("userId") String userId) {
 		logger.debug("Controller :: useCredits :: Entered");
 
 		boolean credits = creditsService.useCredit(resumeTemplateDto, Long.valueOf(userId));

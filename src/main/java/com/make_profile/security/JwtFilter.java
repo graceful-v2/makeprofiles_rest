@@ -1,117 +1,65 @@
 package com.make_profile.security;
 
 import java.io.IOException;
-import java.util.Base64;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
-import org.json.JSONObject;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
-import org.springframework.stereotype.Component;
-import org.springframework.web.filter.OncePerRequestFilter;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.make_profile.service.impl.user.CustomUserDetailsService;
-
+import com.make_profile.repository.user.UserRepository;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 public class JwtFilter extends OncePerRequestFilter {
+    private final JwtUtil jwt;
+    private final UserRepository users;
 
-	@Autowired
-	private JwtUtil jwtUtil;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
-	@Autowired
-	private CustomUserDetailsService customUserDetailsService;
+    public JwtFilter(JwtUtil jwt, UserRepository users, org.springframework.jdbc.core.JdbcTemplate db) {
+        this.db = db;
+        this.jwt = jwt;
+        this.users = users;
+    }
 
-	@Override
-	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-			throws ServletException, IOException {
-
-		String path = request.getServletPath();
-
-		if (path.equals("/profilev2rest/auth/login") || path.equals("/profilev2rest/user/create") || path.equals("/profilev2rest/forgot-password/users")
-				|| path.equals("/profilev2rest/value-sets/search-by-code") || path.equals("/profilev2rest/cities/retrive-cities") || path.equals("/profilev2rest/candidate/by_mobile")){
-			filterChain.doFilter(request, response);
-			return;
-		}
-
-		String authHeader = request.getHeader("Authorization");
-
-		if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-			filterChain.doFilter(request, response);
-			return;
-		}
-		String token = authHeader.substring(7);
-
-		if (isGoogleJwt(token)) {
-			String username = extractEmailFromGoogleToken(token);
-			List<GrantedAuthority> authorities = List.of(new SimpleGrantedAuthority("ROLE_USER"));
-			UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(username, null,
-					authorities);
-			authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-			SecurityContextHolder.getContext().setAuthentication(authentication);
-			filterChain.doFilter(request, response);
-			return;
-		}
-
-		try {
-			String name = jwtUtil.extractUsername(token);
-
-			if (name != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-				UserDetails userDetails = customUserDetailsService.loadUserByUsername(name);
-
-				UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(
-						userDetails.getUsername(), userDetails.getPassword(), userDetails.getAuthorities());
-				authenticationToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-				SecurityContextHolder.getContext().setAuthentication(authenticationToken);
-
-			}
-		} catch (JwtException e) {
-			Map<String, String> responseMap = new HashMap<>();
-			responseMap.put("error", "Invalid Token");
-			ObjectMapper objectMapper = new ObjectMapper();
-			String jsonString = objectMapper.writeValueAsString(responseMap);
-
-			response.getWriter().write(jsonString);
-			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-			return;
-		}
-		filterChain.doFilter(request, response);
-		return;
-	}
-
-	private boolean isGoogleJwt(String token) {
-		try {
-			String[] parts = token.split("\\.");
-			if (parts.length != 3)
-				return false;
-			String headerJson = new String(java.util.Base64.getUrlDecoder().decode(parts[0]));
-			return headerJson.contains("\"kid\"");
-		} catch (Exception e) {
-			return false;
-		}
-	}
-
-	private String extractEmailFromGoogleToken(String token) {
-		try {
-			String[] parts = token.split("\\.");
-			String payloadJson = new String(Base64.getDecoder().decode(parts[1]));
-			JSONObject payload = new JSONObject(payloadJson);
-			return payload.getString("email");
-		} catch (Exception e) {
-			return "google-user";
-		}
-	}
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        String authorization = request.getHeader("Authorization");
+        if (authorization != null && authorization.startsWith("Bearer ")) {
+            try {
+                var session = jwt.claims(authorization.substring(7));
+                if (db.queryForObject("SELECT COUNT(*) FROM mp_revoked_session WHERE id=?",
+                        Integer.class, session.getId()) > 0) {
+                    response.sendError(401);
+                    return;
+                }
+                var user = users.findByUserName(session.getSubject());
+                if (user == null) {
+                    response.sendError(401);
+                    return;
+                }
+                String username = request.getHeader("username");
+                String userId = request.getHeader("userId");
+                if ((username != null && !user.getUserName().equalsIgnoreCase(username))
+                        || (userId != null && !user.getId().toString().equals(userId))) {
+                    response.sendError(403);
+                    return;
+                }
+                SecurityContextHolder.getContext().setAuthentication(
+                        UsernamePasswordAuthenticationToken.authenticated(user.getUserName(), null,
+                                List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+            } catch (JwtException | IllegalArgumentException e) {
+                response.sendError(401);
+                return;
+            }
+        }
+        chain.doFilter(request, response);
+    }
 }

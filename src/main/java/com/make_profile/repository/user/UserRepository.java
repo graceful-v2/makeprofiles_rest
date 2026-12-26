@@ -31,5 +31,8 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
 
 	@Query(value = "select count(*) from user where email = :email ", nativeQuery = true)
 	int getUserByEmail(@Param("email") String email);
-
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("update UserEntity u set u.password = :replacement where u.id = :id and u.password = :original")
+    int upgradePassword(@Param("id") Long id, @Param("original") String original,
+                        @Param("replacement") String replacement);
 }

@@ -69,6 +69,8 @@ For rollback, disable the new worker, scheduled provider sync and checkout. Rest
 
 ## Template and Windows verification
 
+See the [isolated manual DEV runbook](MAKEPROFILES_MANUAL_DEV.md) for build, start, Chromium journey and shutdown commands.
+
 Run the Java template export with a temporary directory and `-Dmakeprofiles.matrixDir`, then run `node.exe template-matrix.mjs <directory>` from workers/career-pdf after installing the UI dependencies and Chromium. The [template matrix report](MAKEPROFILES_TEMPLATE_MATRIX.md) records the fixture checks and source coverage.
 
 Run `scripts/Test-CareerWorkers.ps1 -Pm2Smoke -ApiSmoke` with the built WAR to verify the isolated PM2, broker and MySQL pipeline. The preload changes named-pipe paths only for the disposable daemon and its clients. It does not edit installed PM2 files.

@@ -2,7 +2,10 @@ param(
     [string] $RabbitBin = 'C:\Program Files\RabbitMQ Server\rabbitmq_server-4.4.2\sbin',
     [string] $ErlangHome = 'C:\Program Files\Erlang OTP',
     [switch] $ApiSmoke,
-    [switch] $Pm2Smoke
+    [switch] $Pm2Smoke,
+    [switch] $ManualDev,
+    [switch] $EnableAi,
+    [switch] $EnableRazorpayTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,9 +75,17 @@ try {
     }
     if (-not $ready) { throw 'The disposable RabbitMQ node did not open its AMQP port' }
     $started = $true
+    if ($ManualDev) {
+        $vhost = "makeprofiles-dev-$testId"
+        & $brokerCli -n $nodeName --erlang-cookie $cookie --timeout 10 add_vhost $vhost | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create isolated DEV virtual host' }
+        & $brokerCli -n $nodeName --erlang-cookie $cookie --timeout 10 set_permissions -p $vhost guest '.*' '.*' '.*' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not grant DEV virtual host permissions' }
+        $env:MAKEPROFILES_WORKER_AMQP_URL = "amqp://guest:guest@127.0.0.1:$brokerPort/$vhost"
+    }
     & $nodeExe (Join-Path $workerRoot 'broker-smoke.mjs') setup
     if ($LASTEXITCODE -ne 0) { throw 'Could not declare queues on the disposable broker' }
-    if ($Pm2Smoke) {
+    if ($Pm2Smoke -or $ManualDev) {
         $pm2Folder = Join-Path $env:APPDATA 'npm/node_modules/pm2'
         $pm2Entry = Join-Path $pm2Folder 'bin/pm2'
         if (-not (Test-Path -LiteralPath $pm2Entry)) { throw 'Installed PM2 CLI module is unavailable' }
@@ -97,8 +108,8 @@ try {
     } }
     & $nodeExe (Join-Path $workerRoot 'broker-smoke.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Disposable broker smoke failed' }
-    if ($ApiSmoke) {
-        & (Join-Path $PSScriptRoot 'Test-CareerMigrations.ps1') -ApiSmoke -WithTestBroker
+    if ($ApiSmoke -or $ManualDev) {
+        & (Join-Path $PSScriptRoot 'Test-CareerMigrations.ps1') -ApiSmoke -WithTestBroker -ManualDev:$ManualDev -DevRunRoot $runRoot -EnableAi:$EnableAi -EnableRazorpayTest:$EnableRazorpayTest
     }
 } finally {
     foreach ($testWorker in $workers) { if (-not $testWorker.HasExited) { Stop-Process -Id $testWorker.Id } }

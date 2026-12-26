@@ -1,7 +1,11 @@
 param(
     [string] $MySqlBin = 'C:\Program Files\MySQL\MySQL Server 8.0\bin',
     [switch] $ApiSmoke,
-    [switch] $WithTestBroker
+    [switch] $WithTestBroker,
+    [switch] $ManualDev,
+    [string] $DevRunRoot,
+    [switch] $EnableAi,
+    [switch] $EnableRazorpayTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +15,7 @@ if ($ApiSmoke) {
         'MAKEPROFILES_GOOGLE_CLIENT_ID','MAKEPROFILES_GOOGLE_CLIENT_SECRET','MAKEPROFILES_LEGACY_PDF_LISTENER_ENABLED',
         'MAKEPROFILES_PDF_WORKER_ENABLED','MAKEPROFILES_JOBS_ENABLED','MAKEPROFILES_PAYMENTS_ENABLED',
         'MAKEPROFILES_CAREER_AI_KEY','MAKEPROFILES_RABBIT_HOST','SPRING_RABBITMQ_PORT','MAKEPROFILES_RABBIT_USER',
-        'MAKEPROFILES_RABBIT_PASSWORD','MAKEPROFILES_RABBIT_VHOST')) {
+        'MAKEPROFILES_RABBIT_PASSWORD','MAKEPROFILES_RABBIT_VHOST','MAKEPROFILES_UI_ORIGIN')) {
         $environmentBeforeApi[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
     }
 }
@@ -27,6 +31,7 @@ $testPipe = "makeprofiles-$testId"
 New-Item -Path $testData -ItemType Directory | Out-Null
 $process = $null
 $apiProcess = $null
+$uiProcess = $null
 $options = @('--no-defaults', '--protocol=PIPE', "--socket=$testPipe", '--user=root', '--batch', '--skip-column-names')
 function New-LoopbackTestPort {
     $portListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -111,7 +116,15 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
         $env:MAKEPROFILES_PDF_WORKER_ENABLED = 'false'
         $env:MAKEPROFILES_JOBS_ENABLED = 'false'
         $env:MAKEPROFILES_PAYMENTS_ENABLED = 'false'
-        $env:MAKEPROFILES_CAREER_AI_KEY = ''
+        if (-not $EnableAi) { $env:MAKEPROFILES_CAREER_AI_KEY = '' }
+        elseif ([string]::IsNullOrWhiteSpace($env:MAKEPROFILES_CAREER_AI_KEY)) { throw 'Set MAKEPROFILES_CAREER_AI_KEY in the launching shell to enable AI.' }
+        if ($EnableRazorpayTest) {
+            if ($env:MAKEPROFILES_RAZORPAY_KEY -notlike 'rzp_test_*' -or
+                    [string]::IsNullOrWhiteSpace($env:MAKEPROFILES_RAZORPAY_SECRET)) {
+                throw 'Set a Razorpay test key and its secret in the launching shell.'
+            }
+            $env:MAKEPROFILES_PAYMENTS_ENABLED = 'true'
+        }
         if ($WithTestBroker) {
             if ($env:MAKEPROFILES_DISPOSABLE_BROKER -ne 'true') { throw 'A disposable broker is required' }
             $testBroker = [uri] $env:MAKEPROFILES_WORKER_AMQP_URL
@@ -120,7 +133,7 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
             $env:SPRING_RABBITMQ_PORT = [string]$testBroker.Port
             $env:MAKEPROFILES_RABBIT_USER = 'guest'
             $env:MAKEPROFILES_RABBIT_PASSWORD = 'guest'
-            $env:MAKEPROFILES_RABBIT_VHOST = '/'
+            $env:MAKEPROFILES_RABBIT_VHOST = [Uri]::UnescapeDataString($testBroker.AbsolutePath.Substring(1))
             $env:MAKEPROFILES_PDF_WORKER_ENABLED = 'true'
         }
         $apiArguments = @{
@@ -130,6 +143,20 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
             WindowStyle='Hidden'; PassThru=$true
             RedirectStandardOutput=(Join-Path $testData 'api.out')
             RedirectStandardError=(Join-Path $testData 'api.err')
+        }
+        if ($ManualDev) {
+            if (-not $WithTestBroker -or -not (Test-Path -LiteralPath $DevRunRoot)) { throw 'Launch DEV using Start-CareerDev.ps1.' }
+            $uiPort = New-LoopbackTestPort
+            $env:MAKEPROFILES_UI_ORIGIN = "http://127.0.0.1:$uiPort"
+            $uiBuild = (Resolve-Path (Join-Path $PSScriptRoot '../../makeprofiles_ui/dist/make-profile-isolated')).Path
+            $webScript = (Resolve-Path (Join-Path $PSScriptRoot '../workers/career-pdf/dev-ui.mjs')).Path
+            $apiArguments.ArgumentList += @(
+                '--spring.jpa.hibernate.ddl-auto=update',
+                '--spring.mail.host=127.0.0.1', '--spring.mail.port=1',
+                '--spring.mail.properties.mail.smtp.connectiontimeout=1000'
+            )
+            'CREATE DATABASE hurecom_v2; CREATE TRIGGER dev_synthetic_credits AFTER INSERT ON user FOR EACH ROW INSERT INTO credits(user_id,credit_available,credit_used) VALUES(NEW.id,2,0);' | & $client @options makeprofiles_test
+            if ($LASTEXITCODE -ne 0) { throw 'Could not provision the isolated DEV schema' }
         }
         $apiProcess = Start-Process @apiArguments
         $apiReady = $false
@@ -142,6 +169,42 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
             Start-Sleep -Milliseconds 400
         }
         if (-not $apiReady) { throw 'The isolated REST application did not start' }
+        if ($ManualDev) {
+            $uiArguments = @{
+                FilePath=(Get-Command node.exe).Source
+                ArgumentList=@(('"{0}"' -f $webScript), ('"{0}"' -f $uiBuild), "$uiPort", "$apiPort")
+                WindowStyle='Hidden'; PassThru=$true
+                RedirectStandardOutput=(Join-Path $DevRunRoot 'ui.out')
+                RedirectStandardError=(Join-Path $DevRunRoot 'ui.err')
+            }
+            $uiProcess = Start-Process @uiArguments
+            $uiReady = $false
+            for ($i=0; $i -lt 30; $i++) {
+                try {
+                    $ping = Invoke-WebRequest -Uri "$env:MAKEPROFILES_UI_ORIGIN/profilev2rest/career/resumes" -SkipHttpErrorCheck -TimeoutSec 2
+                    if ($ping.StatusCode -eq 401) { $uiReady=$true; break }
+                } catch {}
+                if ($uiProcess.HasExited) { break }
+                Start-Sleep -Milliseconds 300
+            }
+            if (-not $uiReady) { throw 'The isolated UI proxy did not start' }
+            $stopFile = Join-Path $DevRunRoot 'stop'
+            $state = @{
+                ui=$env:MAKEPROFILES_UI_ORIGIN; api=$apiRoot; mysqlPort=$jdbcPort; database='makeprofiles_test'
+                rabbitPort=$testBroker.Port; rabbitVhost=$env:MAKEPROFILES_RABBIT_VHOST
+                pdfStore=$env:MAKEPROFILES_PDF_STORE; stopFile=$stopFile
+                aiEnabled=[bool]$EnableAi; razorpayTestEnabled=[bool]$EnableRazorpayTest
+                restLog=$apiArguments.RedirectStandardOutput
+            }
+            $state | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $DevRunRoot 'dev-state.json')
+            Write-Output "MakeProfiles DEV ready at $env:MAKEPROFILES_UI_ORIGIN/#/create-account"
+            Write-Output "DEV state: $DevRunRoot\dev-state.json"
+            while (-not (Test-Path -LiteralPath $stopFile)) {
+                if ($apiProcess.HasExited -or $uiProcess.HasExited) { throw 'A DEV process terminated unexpectedly' }
+                Start-Sleep -Seconds 2
+            }
+            return
+        }
         $sample = @{ name='Fixture Profile'; email='fixture@example.invalid'; userName='fixture';
             mobileNumber='1000000000'; password='Fixture password only' }
         $account = Invoke-RestMethod -Uri "$apiRoot/user/create" -Method Post -ContentType 'application/json' -Body ($sample | ConvertTo-Json)
@@ -194,6 +257,7 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
         Write-Output 'Isolated Spring REST smoke passed registration, credential redaction, login, draft create/update, FreeMarker preview, ownership and logout checks.'
     }
 } finally {
+    if ($uiProcess -and -not $uiProcess.HasExited) { Stop-Process -Id $uiProcess.Id }
     if ($apiProcess -and -not $apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id }
     if ($process -and -not $process.HasExited) {
         & $admin --no-defaults --protocol=PIPE "--socket=$testPipe" --user=root shutdown 2>$null

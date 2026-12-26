@@ -30,6 +30,8 @@ The MakeProfiles UI and REST changes are on local branches named feature/makepro
 
 ## Continue from this branch
 
+The [isolated Windows DEV setup](MAKEPROFILES_MANUAL_DEV.md) verifies the candidate journey in Chromium against real Angular, Spring Boot, MySQL and three PM2-supervised PDF workers. Registration, PDF purchase, returning login, repeat download and logout passed with synthetic accounts and credits. The provider round trips require approved DEV credentials.
+
 1. Rehearse all migrations against a sanitized copy of the deployed schema, including existing credit duplicates and historic account variants.
 2. Verify OAuth, OTP recovery and Razorpay test checkout with approved test accounts.
 3. Verify the approved Windows service account and startup settings separately. Add broker outage, duplicate delivery, worker restart and artifact retention tests.

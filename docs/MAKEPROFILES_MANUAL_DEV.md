@@ -25,7 +25,7 @@ Set-Location C:\Users\afroz\IdeaProjects\makeprofiles_rest
 .\scripts\Start-CareerDev.ps1
 ```
 
-Keep this terminal running. Open the printed URL in a browser. The UI proxies only its relative MakeProfiles API path to the isolated Spring instance. Registration seeds two synthetic credits in this database only, so that PDF purchase and repeat download can be tested before enabling payment. Use fictional candidate data.
+Keep this terminal running. Open the printed URL in a browser. The UI proxies only its relative MakeProfiles API path to the isolated Spring instance. The launcher runs a temporary copy of the WAR so Maven can rebuild independently. Restart the stack to load a rebuilt WAR. Registration seeds two synthetic credits in this database only, so that PDF purchase and repeat download can be tested before enabling payment. Use fictional candidate data.
 
 To run the automated browser journey against that instance, copy the printed path to its DEV state file.
 
@@ -56,7 +56,9 @@ Use a fictional prompt and a provider test payment. Google OAuth uses fixture se
 
 ## Verification
 
-The isolated setup applied seven migrations with four data assertions. Three PM2-supervised workers processed six broker fixtures and moved a malformed request to the dead-letter queue. The Chromium journey verified registration, draft persistence, PDF readability, one-credit purchase, sign-out and token invalidation, returning login, repeat download with identical bytes and no second charge, and final sign-out.
+The isolated setup applied seven migrations with four data assertions. Three PM2-supervised workers processed six broker fixtures and moved a malformed request to the dead-letter queue. The Chromium journey verified registration, draft persistence, A4 size and PDF readability, one-credit purchase, sign-out and token invalidation, returning login, repeat download with identical bytes and no second charge, and final sign-out.
+
+With template export enabled, all 12 Maven tests passed. The PDF worker suite passed all three tests. Chromium verified 174 layout and text fixtures across 58 source templates. The Angular isolated build succeeded.
 
 With integrations off, both the AI writing endpoint and the Razorpay order endpoint returned HTTP 503. Live AI verification requires an approved OpenAI key. Razorpay checkout and capture verification require an approved test key and secret. Testing signed webhook delivery additionally requires a test webhook secret and an approved reachable DEV endpoint.
 

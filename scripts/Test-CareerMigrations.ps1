@@ -103,7 +103,9 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
 "@
         $fixture | & $client @options makeprofiles_test
         if ($LASTEXITCODE -ne 0) { throw 'Could not establish API fixtures' }
-        $artifact = (Resolve-Path (Join-Path $PSScriptRoot '../target/profilev2rest-0.0.1-SNAPSHOT.war')).Path
+        $buildArtifact = (Resolve-Path (Join-Path $PSScriptRoot '../target/profilev2rest-0.0.1-SNAPSHOT.war')).Path
+        $artifact = Join-Path $testData 'profilev2rest.war'
+        Copy-Item -LiteralPath $buildArtifact -Destination $artifact
         $apiPort = New-LoopbackTestPort
         $apiRoot = "http://127.0.0.1:$apiPort"
         $env:MAKEPROFILES_DB_URL = "jdbc:mysql://127.0.0.1:$jdbcPort/makeprofiles_test"

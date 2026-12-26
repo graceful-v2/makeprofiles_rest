@@ -76,9 +76,15 @@ public class ForgotPasswordServiceImpl implements ForgotPasswordService {
             if (Objects.isNull(userEntity)) {
                 throw new MakeProfileException("User not found");
             }
-            String otp = commonUtils.generateOtp();
+            var previous = passwordResetTokenRepository.findLastUserId(userEntity.getId());
+            if (previous != null && previous.getExpiryDate().isAfter(LocalDateTime.now().plusMinutes(9))) {
+                resetTokenDto = new PasswordResetTokenDto();
+                resetTokenDto.setExpiryDate(previous.getExpiryDate());
+                return resetTokenDto;
+            }
+            String otp = String.format("%06d", 100_000 + new java.security.SecureRandom().nextInt(900_000));
             PasswordResetTokenEntity passwordResetTokenEntity = new PasswordResetTokenEntity();
-            passwordResetTokenEntity.setOtp(otp);
+            passwordResetTokenEntity.setOtp(passwordEncoder.encode(otp));
             passwordResetTokenEntity.setExpiryDate(LocalDateTime.now().plusMinutes(10));
             passwordResetTokenEntity.setUserId(userEntity);
             passwordResetTokenRepository.save(passwordResetTokenEntity);
@@ -97,7 +103,8 @@ public class ForgotPasswordServiceImpl implements ForgotPasswordService {
             emailDto.setMessage(htmlBody);
             emailService.sendEmail(emailDto);
 
-            resetTokenDto = modelMapper.map(passwordResetTokenEntity, PasswordResetTokenDto.class);
+            resetTokenDto = new PasswordResetTokenDto();
+            resetTokenDto.setExpiryDate(passwordResetTokenEntity.getExpiryDate());
             otp = null;
         } catch (Exception e) {
             logger.error("Service :: sendPasswordResetToken :: Exception :: " + e.getMessage());
@@ -107,27 +114,23 @@ public class ForgotPasswordServiceImpl implements ForgotPasswordService {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public boolean verifyOtp(PasswordResetTokenDto passwordResetTokenDto) {
-        logger.debug("Service :: verifyOtp :: Entered");
-
-        boolean status = false;
-        UserEntity userEntity = null;
-
-        userEntity = userRepository.findByEmail(passwordResetTokenDto.getEmail());
-        try {
-            PasswordResetTokenEntity byUserId = passwordResetTokenRepository.findLastUserId(userEntity.getId());
-            if (byUserId.getOtp().equals(passwordResetTokenDto.getOtp()) && !byUserId.getExpiryDate().isBefore(LocalDateTime.now())) {
-                status = true;
-                passwordResetTokenRepository.deleteById(byUserId.getId());
-            }
-        } catch (Exception e) {
-            logger.error("Service :: verifyOtp :: Exception :: " + e.getMessage());
-        }
-        logger.debug("Service :: verifyOtp :: Exited");
-        return status;
+        UserEntity user = userRepository.findByEmail(passwordResetTokenDto.getEmail());
+        return checkOtp(user, passwordResetTokenDto.getOtp()) != null;
     }
 
+    private PasswordResetTokenEntity checkOtp(UserEntity user, String supplied) {
+        if (user == null || supplied == null || !supplied.matches("[0-9]{6}")) return null;
+        var token = passwordResetTokenRepository.findLastUserId(user.getId());
+        if (token == null || passwordResetTokenRepository.claimAttempt(token.getId()) != 1) return null;
+        return passwordEncoder.matches(supplied, token.getOtp()) ? token : null;
+    }
+
+
     @Override
+
+    @org.springframework.transaction.annotation.Transactional
     public boolean updatPassword(PasswordResetTokenDto passwordResetTokenDto) {
         logger.debug("Service :: updatPassword :: Entered");
 
@@ -135,7 +138,12 @@ public class ForgotPasswordServiceImpl implements ForgotPasswordService {
         try {
             UserEntity userEntity = userRepository.findByEmail(passwordResetTokenDto.getEmail());
 
-            if (userEntity != null) {
+            if (userEntity != null && passwordResetTokenDto.getPassword() != null
+                    && passwordResetTokenDto.getPassword().length() >= 8
+                    && passwordResetTokenDto.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 72) {
+                var token = checkOtp(userEntity, passwordResetTokenDto.getOtp());
+                if (token == null || passwordResetTokenRepository.consumeLatest(userEntity.getId(), token.getOtp(),
+                        LocalDateTime.now()) != 1) return false;
                 userEntity.setPassword(passwordEncoder.encryptPassword(passwordResetTokenDto.getPassword()));
                 userRepository.save(userEntity);
                 status = true;
@@ -149,110 +157,12 @@ public class ForgotPasswordServiceImpl implements ForgotPasswordService {
 
     @Override
     public boolean sendCredentialsToUserMail(Long userId) {
-        logger.debug("Service :: sendCredentialsToUserMail :: Entered");
-
-        boolean status = false;
-        try {
-            UserEntity userEntity = userRepository.findById(userId).get();
-            String password = passwordEncoder.decryptPassword(userEntity.getPassword());
-
-            EmailDto emailDto = new EmailDto();
-            emailDto.setSubject("Your make profile account has been created");
-
-            String changePasswordLink = "https://www.makeprofiles.com/update-user-password/" + userEntity.getUserName();
-
-
-            String message = """
-                    Dear %s,<br><br>
-                    Your account has been created successfully.<br><br>
-                    
-                    <strong>Login Credentials:</strong><br>
-                    Username: %s<br>
-                    Password: %s<br><br>
-                    
-                    <a href='%s'
-                       style='color:#0d6efd;
-                              font-weight:bold;
-                              padding:10px 20px;
-                              background:rgb(229, 222, 222);
-                              border-radius:50px;
-                              text-decoration:none;'>
-                       Click here to change your password
-                    </a>
-                    <br><br>
-                    
-                    Regards,<br>
-                    Make Profiles Support Team<br>
-                    contact@gracefultechnologies.com
-                    """.formatted(userEntity.getName(), userEntity.getUserName(), password, changePasswordLink);
-
-
-            emailDto.setMessage(message);
-            emailDto.setToAddressList(new ArrayList<>(Arrays.asList(userEntity.getEmail())));
-
-            return emailService.sendPasswordEmail(emailDto, userId);
-
-        } catch (Exception e) {
-            logger.error("Service :: sendCredentialsToUserMail :: Exception :: " + e.getMessage());
-        }
-        logger.debug("Service :: sendCredentialsToUserMail :: Exited");
-        return status;
+        return false;
     }
+
 
     @Override
     public boolean updateUserPassword(UpdateUserPasswordDto updateUserPasswordDto) {
-        logger.debug("Service :: updateUserPassword :: Entered");
-
-        boolean status = false;
-        EmailDto emailDto = new EmailDto();
-        try {
-            UserEntity userEntity = userRepository.findByUserName(updateUserPasswordDto.getUserName());
-
-            UpdateUserPasswordEntity updatePasswordByUserId = updateUserPasswordRepository.findUpdatePasswordByUserId(userEntity.getId());
-
-            if (!updatePasswordByUserId.isUpdated()) {
-                userEntity.setPassword(passwordEncoder.encryptPassword(updateUserPasswordDto.getPassword()));
-
-                userRepository.save(userEntity);
-
-
-                emailDto.setSubject("Your make profile account has been created");
-
-
-                String message = """
-                        Dear %s,<br><br>
-                        
-                        Your password has been updated successfully.<br><br>
-                        
-                        <strong>Login Credentials:</strong><br>
-                        Username: %s<br>
-                        Password: %s<br><br>
-                        
-                        For security reasons, please keep your credentials confidential.<br><br>
-                        
-                        Regards,<br>
-                        Make Profiles Support Team<br>
-                        contact@gracefultechnologies.com
-                        """.formatted(userEntity.getName(), userEntity.getUserName(), updateUserPasswordDto.getPassword());
-
-
-                emailDto.setMessage(message);
-                emailDto.setToAddressList(new ArrayList<>(Arrays.asList(userEntity.getEmail())));
-
-                // sent the updated password email
-                emailService.updateEmailPassword(emailDto, userEntity.getId());
-
-                status = true;
-            }
-
-            userEntity = null;
-            updatePasswordByUserId = null;
-
-        } catch (Exception e) {
-            logger.error("Service :: updateUserPassword :: Exception :: " + e.getMessage());
-        }
-        logger.debug("Service :: updateUserPassword :: Exited");
-        return status;
+        return false;
     }
-
 }

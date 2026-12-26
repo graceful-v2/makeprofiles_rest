@@ -36,30 +36,31 @@ public class SecurityConfig {
         http.cors().and().csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth.requestMatchers(new AntPathRequestMatcher("/auth/login"),
                         new AntPathRequestMatcher("/auth/google-login"), new AntPathRequestMatcher("/user/create"),
-                        new AntPathRequestMatcher("/public/**"), new AntPathRequestMatcher("/oauth2/authorization/**"),
+                        new AntPathRequestMatcher("/payment/webhook", "POST"), new AntPathRequestMatcher("/public/**"), new AntPathRequestMatcher("/oauth2/authorization/**"),
                         new AntPathRequestMatcher("/login/oauth2/code/google"),
                         new AntPathRequestMatcher("/forgot-password/users"),
                         new AntPathRequestMatcher("/forgot-password/update-password"),
                         new AntPathRequestMatcher("/forgot-password/verify-otp"),
                         new AntPathRequestMatcher("/value-sets/search-by-code"),
                         new AntPathRequestMatcher("/cities/retrive-cities"),
-                        new AntPathRequestMatcher("/candidate/create"),
-                        new AntPathRequestMatcher("/candidate/by_mobile"),
-                        new AntPathRequestMatcher("/candidate/upload-image"),
+                        new AntPathRequestMatcher("/cities", "GET"),
                         new AntPathRequestMatcher("/open-ai/get-details"),
                         new AntPathRequestMatcher("/resume-ai/upload-resume"),
                         new AntPathRequestMatcher("/v3/api-docs/**"),
                         new AntPathRequestMatcher("/swagger-ui/**"),
                         new AntPathRequestMatcher("/swagger-ui.html"),
-                        new AntPathRequestMatcher("/candidate/get-bytearray"),
                         new AntPathRequestMatcher("/candidate/check_mobile"),
                         new AntPathRequestMatcher("/job-category"),
                         new AntPathRequestMatcher("/user/create-by-resume"),
                         new AntPathRequestMatcher("/content/get-suggested-skills"),
-                        new AntPathRequestMatcher("/templates/get-all"),
-                        new AntPathRequestMatcher("/candidate/upload-image"),
-                        new AntPathRequestMatcher("/forgot-password/update-user")).permitAll().anyRequest().authenticated())
+                        new AntPathRequestMatcher("/templates/get-all")).permitAll()
+                        .requestMatchers(new AntPathRequestMatcher("/hurecom/get-requirements"),
+                                new AntPathRequestMatcher("/applied-job/save"),
+                                new AntPathRequestMatcher("/score-check/get-score")).denyAll()
+                        .anyRequest().authenticated())
                 .oauth2Login(oauth -> oauth.successHandler(customOAuth2AuthenticationSuccessHandler))
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(
+                        (request, response, failure) -> response.sendError(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
 
         http.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);

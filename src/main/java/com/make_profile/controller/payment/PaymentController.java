@@ -45,5 +45,23 @@ public class PaymentController {
 
 		return new ResponseEntity<>(status, HttpStatus.OK);
 	}
+    @Autowired
+    private com.make_profile.service.impl.payment.PaymentServiceImpl verifiedPayments;
 
+    @org.springframework.web.bind.annotation.GetMapping("/history")
+    public ResponseEntity<?> history() {
+        return ResponseEntity.ok(verifiedPayments.history());
+    }
+
+    @PostMapping("/recover/{orderId}")
+    public ResponseEntity<Boolean> recover(@org.springframework.web.bind.annotation.PathVariable String orderId) {
+        return ResponseEntity.ok(verifiedPayments.recover(orderId));
+    }
+
+    @PostMapping("/webhook")
+    public ResponseEntity<Void> webhook(@RequestBody String body,
+            @org.springframework.web.bind.annotation.RequestHeader("X-Razorpay-Signature") String signature) {
+        verifiedPayments.webhook(body, signature);
+        return ResponseEntity.noContent().build();
+    }
 }

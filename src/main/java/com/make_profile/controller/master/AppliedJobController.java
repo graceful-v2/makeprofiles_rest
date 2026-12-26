@@ -24,7 +24,10 @@ import com.make_profile.utility.CommonConstants;
 @RequestMapping("/applied-job")
 public class AppliedJobController extends BaseController {
 
-	private static final Logger logger = LoggerFactory.getLogger(AppliedJobController.class);
+	@Autowired
+    private com.make_profile.repository.candidates.CandidatesRepository candidateOwners;
+
+    private static final Logger logger = LoggerFactory.getLogger(AppliedJobController.class);
 
 	@Autowired
 	AppliedJobService appliedJobService;
@@ -46,13 +49,17 @@ public class AppliedJobController extends BaseController {
 	}
 
 	@GetMapping
-	public ResponseEntity<?> getAppliedJobs(@RequestParam String candidateId) {
+	public ResponseEntity<?> getAppliedJobs(@RequestParam String candidateId, java.security.Principal principal) {
 		logger.debug("Controller :: getAppliedJobs :: Entered");
 
 		List<AppliedJobDto> appliedJobs = null;
 		if (Objects.nonNull(candidateId)) {
 
-			appliedJobs = appliedJobService.getAppliedJobs(Long.valueOf(candidateId));
+			Long ownedId = candidateOwners.getCandidateIdByUserName(principal.getName());
+            if (ownedId == null || !ownedId.toString().equals(candidateId)) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+            }
+            appliedJobs = appliedJobService.getAppliedJobs(ownedId);
 		}
 		logger.debug("Controller :: getAppliedJobs :: Exited");
 

@@ -5,6 +5,9 @@ import java.time.LocalDateTime;
 public class PaymentOrderDto {
 
 	private Long id;
+    private String checkoutKey;
+    public String getCheckoutKey() { return checkoutKey; }
+    public void setCheckoutKey(String checkoutKey) { this.checkoutKey = checkoutKey; }
 
 	private String orderId;
 

@@ -36,49 +36,17 @@ public class GeneratePdfServiceImpl implements GeneratePdfService {
 
     @Autowired
     private RabbitTemplate rabbitTemplate;
+    @Autowired
+    private LegacyPdfAccess legacyJobs;
 
     @Autowired
     CreateResumeTemplateService createResumeTemplateService;
 
     @Override
     public GeneratePdfResponseDto generatingJobIdForPdf(CandidateDto candidate, String username, Long userId, boolean additionalDetails, String oldJobId) throws MakeProfileException {
-        logger.debug("Service :: generatingJobIdForPdf :: Entered");
-        String jobId = null;
-        String jobIdToString = null;
-
-        GeneratePdfResponseDto jobIdResponse = new GeneratePdfResponseDto();
-        try {
-            if (Objects.nonNull(oldJobId) && !oldJobId.isEmpty() ) {
-                GeneratePdfListenerServiceImpl.generatedPdfs.remove(oldJobId);
-            }
-
-            GeneratePdfResponseDto candidateDetails = createResumeTemplateService.generateResumeHtmlContent(candidate, username, userId, additionalDetails);
-
-            jobId = UUID.randomUUID().toString();
-
-            GeneratePdfDto job = new GeneratePdfDto();
-            job.setJobId(jobId);
-            job.setHtmlContent(candidateDetails.getResumeContent());
-
-            ObjectMapper objectMapper = new ObjectMapper();
-            jobIdToString = objectMapper.writeValueAsString(job);
-
-//            rabbitTemplate.convertAndSend(RabbitMQConfig.PDF_JOB_QUEUE, jobIdToString);
-
-            jobIdResponse.setJobId(jobId);
-            jobIdResponse.setName(candidateDetails.getName());
-
-            jobIdToString = null;
-
-        } catch (MakeProfileException e) {
-            logger.error("Service :: getResumeHtmlCode :: MakeProfileException :: " + e.getMessage());
-            throw e;
-        } catch (Exception e) {
-            logger.error("Service :: generatingJobIdForPdf :: Exception :: " + e.getMessage());
-        }
-        logger.debug("Service :: generatingJobIdForPdf :: Exited");
-        return jobIdResponse;
+        return generatingPdfJobId(candidate, username, userId, additionalDetails, oldJobId);
     }
+
 
     @Override
     public GeneratePdfResponseDto generatingPdfJobId(CandidateDto candidate, String username, Long userId, boolean additionalDetails, String oldJobId) throws MakeProfileException {
@@ -88,9 +56,7 @@ public class GeneratePdfServiceImpl implements GeneratePdfService {
 
         GeneratePdfResponseDto jobIdResponse = new GeneratePdfResponseDto();
         try {
-            if (Objects.nonNull(oldJobId) && !oldJobId.isEmpty() ) {
-                GeneratePdfListenerServiceImpl.generatedPdfs.remove(oldJobId);
-            }
+
 
             GeneratePdfResponseDto candidateDetails = createResumeTemplateService.generateResumeHtmlContent(candidate, username, userId, additionalDetails);
 
@@ -104,6 +70,7 @@ public class GeneratePdfServiceImpl implements GeneratePdfService {
             ObjectMapper objectMapper = new ObjectMapper();
             jobIdToString = objectMapper.writeValueAsString(job);
 
+            legacyJobs.register(pdfobId, userId, candidate.getTemplateName());
             rabbitTemplate.convertAndSend("pdf_request_queue", jobIdToString);
 
             jobIdResponse.setJobId(pdfobId);
@@ -129,15 +96,17 @@ public class GeneratePdfServiceImpl implements GeneratePdfService {
 
         ResponcePdfDto responcePdf = new ResponcePdfDto();
         try {
-            Path file = Paths.get(CommonConstants.PDF_SAVED_LOCATION  + jobId + ".pdf");
+            Path file = legacyJobs.preview(jobId);
 
+            responcePdf.setResumePdf(new byte[0]);
             if (Files.exists(file)) {
                 byte[] pdfBytes = Files.readAllBytes(file);
                 responcePdf.setResumePdf(pdfBytes);
             }
 
         } catch (Exception e) {
-            logger.error("Service :: downloadAsBytes :: Exception :: " + e.getMessage());
+            if (e instanceof org.springframework.web.server.ResponseStatusException status) throw status;
+            logger.warn("Could not read legacy PDF");
         }
         logger.debug("Service :: downloadAsBytes :: Exited");
         return responcePdf;

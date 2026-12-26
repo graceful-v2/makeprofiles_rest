@@ -17,6 +17,9 @@ import com.make_profile.service.candidates.CandidateJobScoreService;
 @RequestMapping("/score-check")
 public class CandidateJobScoreController {
 
+    @Autowired
+    private com.make_profile.repository.candidates.CandidatesRepository candidateOwners;
+
     private static final Logger logger = LoggerFactory.getLogger(CandidateJobScoreController.class);
 
     @Autowired
@@ -35,10 +38,14 @@ public class CandidateJobScoreController {
     }
 
     @GetMapping("/get-checked-score")
-    public ResponseEntity<?> getCheckedJobScore(@RequestParam("candidateId") String candidateId) {
+    public ResponseEntity<?> getCheckedJobScore(@RequestParam("candidateId") String candidateId, java.security.Principal principal) {
         logger.debug("Controller :: getCheckedJobScore :: Entered");
 
-        List<JobScoreDto> checkedJobScore = candidateJobScoreService.getCheckedJobScore(Long.valueOf(candidateId));
+        Long ownedId = candidateOwners.getCandidateIdByUserName(principal.getName());
+        if (ownedId == null || !ownedId.toString().equals(candidateId)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+        List<JobScoreDto> checkedJobScore = candidateJobScoreService.getCheckedJobScore(ownedId);
 
         logger.debug("Controller :: getCheckedJobScore :: Exited");
 

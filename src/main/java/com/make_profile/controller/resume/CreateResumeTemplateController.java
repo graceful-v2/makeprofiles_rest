@@ -35,12 +35,23 @@ public class CreateResumeTemplateController extends BaseController {
 
     @Autowired
     GeneratePdfListernerResponseService generatePdfListernerResponseService;
+    @Autowired
+    com.make_profile.service.candidates.CandidateService candidateService;
+
+    private void checkCandidate(CandidateDto requested, String username) {
+        if (requested.getId() == null) return;
+        var owned = candidateService.getCandidateById(username);
+        if (owned == null || !requested.getId().equals(owned.getId())) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+    }
 
     @PostMapping("/create")
     public ResponseEntity<?> createResumeTemplate(@RequestBody CandidateDto candidateDto, @RequestHeader("username") String username, @RequestHeader("userId") String userId, @RequestParam("additionalDetails") boolean additionalDetails) throws MakeProfileException {
 
         logger.debug("Controller :: createResumeTemplate :: Entered");
 
+        checkCandidate(candidateDto, username);
         ResponcePdfDto createResumeTemplate = createResumeTemplateService.createResumeTemplate(candidateDto, username, Long.valueOf(userId), additionalDetails);
 
         logger.debug("Controller :: createResumeTemplate :: Exited");
@@ -54,6 +65,7 @@ public class CreateResumeTemplateController extends BaseController {
 
         logger.debug("Controller :: getContent :: Entered");
 
+        checkCandidate(candidateDto, username);
         CandidateDto createResumeTemplate = createResumeTemplateService.getContent(candidateDto, username, jobFor);
 
         logger.debug("Controller :: getContent :: Exited");
@@ -68,6 +80,7 @@ public class CreateResumeTemplateController extends BaseController {
 
         logger.debug("Controller :: generatingJobId :: Entered");
 
+        checkCandidate(candidateDto, username);
         GeneratePdfResponseDto generatingPdfJobId = generatePdfService.generatingJobIdForPdf(candidateDto, username, Long.valueOf(userId), additionalDetails, jobId);
 
         logger.debug("Controller :: generatingJobId :: Exited");
@@ -110,6 +123,7 @@ public class CreateResumeTemplateController extends BaseController {
 
         logger.debug("Controller :: generatingPdfJobId :: Entered");
 
+        checkCandidate(candidateDto, username);
         GeneratePdfResponseDto generatingPdfJobId = generatePdfService.generatingPdfJobId(candidateDto, username, Long.valueOf(userId), additionalDetails, jobId);
 
         logger.debug("Controller :: generatingPdfJobId :: Exited");

@@ -38,6 +38,7 @@ public class UserServiceImpl implements UserService {
                 }
                 userDto.setUserName(userDto.getUserName().toLowerCase());
                 userDto.setPassword(passwordEncoder.encryptPassword(userDto.getPassword()));
+                userDto.setId(null);
                 makeProfileUserEntity = convertUserDtoToUserEntity(userDto);
                 userEntity = userRepository.save(makeProfileUserEntity);
                 user = convertUserEntityToUserDto(userEntity);
@@ -58,8 +59,6 @@ public class UserServiceImpl implements UserService {
         try {
 
             UserEntity userEntity = userRepository.findByUserName(userName);
-            String decrypt = passwordEncoder.decryptPassword(userEntity.getPassword());
-            userEntity.setPassword(decrypt);
 
             return convertUserEntityToUserDto(userEntity);
 
@@ -113,7 +112,7 @@ public class UserServiceImpl implements UserService {
         userDetails.setMobileNumber(userEntity.getMobileNumber());
         userDetails.setId(userEntity.getId());
         userDetails.setUserName(userEntity.getUserName());
-        userDetails.setPassword(userEntity.getPassword());
+
         userDetails.setSignInAccess(userEntity.getSignInAccess());
         userDetails.setReference(userEntity.getReference());
         userDetails.setUpdatePassword(userEntity.isUpdatePassword());
@@ -183,7 +182,7 @@ public class UserServiceImpl implements UserService {
                 }
             }
 
-            userEntity.setPassword(passwordEncoder.encryptPassword(userEntity.getPassword()));
+            userEntity.setPassword(findByUserName.getPassword());
             userRepository.save(userEntity);
 
             findByUserName = null;
@@ -216,12 +215,12 @@ public class UserServiceImpl implements UserService {
                 userDto.setSignInAccess("LoginUser");
 
                 userDto.setUserName(userDto.getMobileNumber());
-                userDto.setPassword(passwordEncoder.encryptPassword(userDto.getMobileNumber()));
+                userDto.setPassword(passwordEncoder.encryptPassword(java.util.UUID.randomUUID().toString()));
+                userDto.setId(null);
                 makeProfileUserEntity = convertUserDtoToUserEntity(userDto);
                 userEntity = userRepository.save(makeProfileUserEntity);
                 user = convertUserEntityToUserDto(userEntity);
 
-                user.setPassword(userDto.getUserName().toLowerCase());
             }
             makeProfileUserEntity = null;
             userEntity = null;

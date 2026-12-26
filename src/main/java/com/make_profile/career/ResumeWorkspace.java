@@ -141,7 +141,7 @@ public class ResumeWorkspace {
             db.update("""
                     INSERT INTO mp_pdf_job(id,version_id,state)
                     SELECT ?,id,'PENDING' FROM mp_resume_version WHERE resume_id=? AND revision=?
-                    ON DUPLICATE KEY UPDATE id=id
+                    ON DUPLICATE KEY UPDATE id=mp_pdf_job.id
                     """, job, id, draft.get("revision"));
         });
         String storedJob = db.queryForObject("""

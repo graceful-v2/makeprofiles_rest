@@ -34,7 +34,9 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.cors().and().csrf(csrf -> csrf.disable())
-                .authorizeHttpRequests(auth -> auth.requestMatchers(new AntPathRequestMatcher("/auth/login"),
+                .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
+                        .requestMatchers(new AntPathRequestMatcher("/auth/login"),
                         new AntPathRequestMatcher("/auth/google-login"), new AntPathRequestMatcher("/user/create"),
                         new AntPathRequestMatcher("/payment/webhook", "POST"), new AntPathRequestMatcher("/public/**"), new AntPathRequestMatcher("/oauth2/authorization/**"),
                         new AntPathRequestMatcher("/login/oauth2/code/google"),

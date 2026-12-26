@@ -84,6 +84,15 @@ try {
             await mkdir(screenshots,{recursive:true});
             await page.screenshot({path:resolve(screenshots, 'makeprofiles-editor-' + width + '.png'),fullPage:true});
         }
+        if (width <= 390) {
+            await page.getByRole('button',{name:'Preview',exact:true}).click();
+            await page.frameLocator('iframe[title="Resume preview"]').getByText('Example summary').waitFor();
+            if (screenshots && width === 390) {
+                await page.screenshot({path:resolve(screenshots, 'makeprofiles-print-view-390.png'),fullPage:true});
+            }
+            await page.getByRole('button',{name:'Edit',exact:true}).click();
+            await page.getByLabel('Full name',{exact:true}).waitFor();
+        }
     }
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'Untitled resume'}).click();

@@ -66,3 +66,13 @@ Provider references include the [Razorpay integration guide](https://razorpay.co
 Use staging first. Back up both schema and data, record deployed build versions and apply additive SQL scripts in order before running the new REST binary. Never enable a new queue worker against an existing production vhost without explicit release authorization. Keep provider flags disabled until verification completes.
 
 For rollback, disable the new worker, scheduled provider sync and checkout. Restore the prior UI and REST artifacts through the approved release process and retain the additive tables and generated files for reconciliation. BCrypt changes and consumed credits are data changes, so an older release requires a tested compatibility strategy before it can read upgraded accounts. Do not reverse bcrypt or restore reversible passwords. Restore a database backup only with a planned reconciliation of intervening writes.
+
+## Template and Windows verification
+
+Run the Java template export with a temporary directory and `-Dmakeprofiles.matrixDir`, then run `node.exe template-matrix.mjs <directory>` from workers/career-pdf after installing the UI dependencies and Chromium. The [template matrix report](MAKEPROFILES_TEMPLATE_MATRIX.md) records the fixture checks and source coverage.
+
+Run `scripts/Test-CareerWorkers.ps1 -Pm2Smoke -ApiSmoke` with the built WAR to verify the isolated PM2, broker and MySQL pipeline. The preload changes named-pipe paths only for the disposable daemon and its clients. It does not edit installed PM2 files.
+
+Run `scripts/Test-CareerEnvironment.ps1 -Component Worker -RequirePersistent` in the intended Windows account to assert process configuration is backed by User or Machine variables. The script displays presence flags only. If the service manager injects environment variables, verify that configuration from an authorized session running under the intended identity without printing values.
+
+Additional APIs are GET /career/resumes/jobs/{id}/analysis for the owned PDF readability report and GET /career/hurecom/applications for authenticated historical records.

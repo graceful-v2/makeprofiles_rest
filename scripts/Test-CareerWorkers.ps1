@@ -1,10 +1,18 @@
 param(
     [string] $RabbitBin = 'C:\Program Files\RabbitMQ Server\rabbitmq_server-4.4.2\sbin',
     [string] $ErlangHome = 'C:\Program Files\Erlang OTP',
-    [switch] $ApiSmoke
+    [switch] $ApiSmoke,
+    [switch] $Pm2Smoke
 )
 
 $ErrorActionPreference = 'Stop'
+$environmentBeforeTest = @{}
+foreach ($key in @('ERLANG_HOME','RABBITMQ_BASE','RABBITMQ_MNESIA_BASE','RABBITMQ_LOG_BASE','RABBITMQ_CONFIG_FILE',
+    'RABBITMQ_ADVANCED_CONFIG_FILE','RABBITMQ_ENABLED_PLUGINS_FILE','RABBITMQ_NODENAME','RABBITMQ_DIST_PORT',
+    'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS','MAKEPROFILES_WORKER_AMQP_URL','MAKEPROFILES_DISPOSABLE_BROKER',
+    'MAKEPROFILES_PDF_STORE','MAKEPROFILES_PM2_MODULE','MAKEPROFILES_PM2_TEST_ID','PM2_HOME','NODE_OPTIONS')) {
+    $environmentBeforeTest[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+}
 $testId = [Guid]::NewGuid().ToString('N').Substring(0,12)
 $runRoot = Join-Path ([System.IO.Path]::GetTempPath()) "makeprofiles-rabbit-$testId"
 $workerRoot = (Resolve-Path (Join-Path $PSScriptRoot '../workers/career-pdf')).Path
@@ -42,6 +50,9 @@ Set-Content -LiteralPath $env:RABBITMQ_CONFIG_FILE "listeners.tcp.default = 127.
 Set-Content -LiteralPath $env:RABBITMQ_ADVANCED_CONFIG_FILE '[].'
 Set-Content -LiteralPath $env:RABBITMQ_ENABLED_PLUGINS_FILE '[].'
 $workers = @()
+$pm2Entry = $null
+$previousNodeOptions = $env:NODE_OPTIONS
+$previousPm2Home = $env:PM2_HOME
 $brokerProcess = $null
 $started = $false
 try {
@@ -63,14 +74,27 @@ try {
     $started = $true
     & $nodeExe (Join-Path $workerRoot 'broker-smoke.mjs') setup
     if ($LASTEXITCODE -ne 0) { throw 'Could not declare queues on the disposable broker' }
-    for ($i=1; $i -le 3; $i++) {
+    if ($Pm2Smoke) {
+        $pm2Folder = Join-Path $env:APPDATA 'npm/node_modules/pm2'
+        $pm2Entry = Join-Path $pm2Folder 'bin/pm2'
+        if (-not (Test-Path -LiteralPath $pm2Entry)) { throw 'Installed PM2 CLI module is unavailable' }
+        $env:MAKEPROFILES_PM2_MODULE = $pm2Folder
+        $env:MAKEPROFILES_PM2_TEST_ID = $testId
+        $env:PM2_HOME = Join-Path $runRoot 'pm2'
+        $preloadPath = (Join-Path $workerRoot 'pm2-test-pipes.cjs').Replace('\','/')
+        $env:NODE_OPTIONS = ('--require="{0}"' -f $preloadPath)
+        & $nodeExe -e "const p=require(process.env.MAKEPROFILES_PM2_MODULE+'/paths.js')(); if (!p.DAEMON_RPC_PORT.endsWith(process.env.MAKEPROFILES_PM2_TEST_ID+'-rpc')) process.exit(1)"
+        if ($LASTEXITCODE -ne 0) { $pm2Entry = $null; throw 'PM2 test pipes could not be isolated' }
+        & $nodeExe $pm2Entry start (Join-Path $workerRoot 'ecosystem.config.cjs')
+        if ($LASTEXITCODE -ne 0) { throw 'Isolated PM2 did not start the workers' }
+    } else { for ($i=1; $i -le 3; $i++) {
         $workerArguments = @{
             FilePath=$nodeExe; ArgumentList='worker.mjs'; WorkingDirectory=$workerRoot; WindowStyle='Hidden'; PassThru=$true
             RedirectStandardOutput=(Join-Path $runRoot "worker-$i.out")
             RedirectStandardError=(Join-Path $runRoot "worker-$i.err")
         }
         $workers += Start-Process @workerArguments
-    }
+    } }
     & $nodeExe (Join-Path $workerRoot 'broker-smoke.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Disposable broker smoke failed' }
     if ($ApiSmoke) {
@@ -78,11 +102,17 @@ try {
     }
 } finally {
     foreach ($testWorker in $workers) { if (-not $testWorker.HasExited) { Stop-Process -Id $testWorker.Id } }
+    if ($pm2Entry) { & $nodeExe $pm2Entry kill | Out-Null }
+    $env:NODE_OPTIONS = $previousNodeOptions
+    $env:PM2_HOME = $previousPm2Home
     if ($started) {
         & $brokerCli -n $nodeName --erlang-cookie $cookie --timeout 10 stop 2>$null | Out-Null
     }
     if ($brokerProcess -and -not $brokerProcess.HasExited) {
         if (-not $brokerProcess.WaitForExit(5000)) { Stop-Process -Id $brokerProcess.Id }
+    }
+    foreach ($key in $environmentBeforeTest.Keys) {
+        [Environment]::SetEnvironmentVariable($key,$environmentBeforeTest[$key],'Process')
     }
     Write-Output "Disposable RabbitMQ verification files: $runRoot"
 }

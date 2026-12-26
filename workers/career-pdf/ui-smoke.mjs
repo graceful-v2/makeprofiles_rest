@@ -68,6 +68,15 @@ try {
     await page.getByRole('button',{name:'Create a resume'}).click();
     await page.getByLabel('Full name',{exact:true}).fill('Fixture Profile');
     await page.getByLabel('Summary',{exact:true}).fill('Example summary');
+    await page.getByLabel('Template',{exact:true}).selectOption('Accessible');
+    await page.getByText('Customize design and sections',{exact:true}).click();
+    await page.getByLabel('Typeface',{exact:true}).selectOption('serif');
+    await page.getByRole('button',{name:'Undo edit',exact:true}).click();
+    await page.waitForFunction(() => document.querySelector('select[aria-label="Typeface"]')?.value === 'sans');
+    assert.equal(await page.getByLabel('Typeface',{exact:true}).inputValue(),'sans');
+    await page.getByRole('button',{name:'Redo edit',exact:true}).click();
+    await page.waitForFunction(() => document.querySelector('select[aria-label="Typeface"]')?.value === 'serif');
+    assert.equal(await page.getByLabel('Typeface',{exact:true}).inputValue(),'serif');
     await page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/fixture-id'));
     await page.frameLocator('iframe[title="Resume preview"]').getByText('Example summary').waitFor();
     for (const width of [360,390,768,1024,1366,1920]) {
@@ -97,7 +106,10 @@ try {
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'Untitled resume'}).click();
     assert.equal(await page.getByLabel('Full name',{exact:true}).inputValue(),'Fixture Profile');
-    console.log('Mock API smoke passed: create, autosave, preview, return visit and six viewport widths.');
+    assert.equal(await page.getByLabel('Template',{exact:true}).inputValue(),'Accessible');
+    await page.getByText('Customize design and sections',{exact:true}).click();
+    assert.equal(await page.getByLabel('Typeface',{exact:true}).inputValue(),'serif');
+    console.log('Mock API smoke passed: create, template and font changes, undo, redo, autosave, preview, return visit and six viewport widths.');
 } finally {
     await browser.close();
     server.close();

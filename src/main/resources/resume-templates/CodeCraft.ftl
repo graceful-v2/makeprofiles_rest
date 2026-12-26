@@ -243,11 +243,13 @@
 
       <div class="left-column">
 
-       <#if profileImage?? && profileImage?has_content>
+       <#if profileImage?has_content || name?has_content || jobTitle?has_content>
         <div class="section-block">
              <div class="profile-section">
 
-              <img src="${profileImage}" class="profile-img" alt="Profile Photo" />
+              <#if profileImage?has_content>
+                <img src="${profileImage}" class="profile-img" alt="Profile Photo" />
+              </#if>
 
               <div class="profile-name-title">
                <#if name?? && name?has_content>

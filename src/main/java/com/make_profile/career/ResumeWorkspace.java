@@ -103,6 +103,7 @@ public class ResumeWorkspace {
 
     private String template(JsonNode profile) {
         String name = profile.path("templateName").asText("Basic");
+        if (AccessibleResume.NAME.equals(name)) return name;
         if (!name.matches("[a-zA-Z][a-zA-Z0-9]{0,49}") ||
                 !new org.springframework.core.io.ClassPathResource("resume-templates/" + name + ".ftl").exists() ||
                 List.of("Fonts", "Additoinal_Details").contains(name)) {
@@ -115,9 +116,11 @@ public class ResumeWorkspace {
         if (profile == null || !profile.isObject() || profile.toString().length() > 120_000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
+        String selected = template(profile);
+        if (AccessibleResume.NAME.equals(selected)) return AccessibleResume.render(profile);
         CandidateDto candidate = json.readerFor(CandidateDto.class).without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(profile);
         candidate.setId(null); // Drafts cannot select arbitrary profile photos.
-        candidate.setTemplateName(template(profile));
+        candidate.setTemplateName(selected);
         String html = renderer.generateResumeHtmlContent(candidate, principal, user,
                 profile.path("includePersonalDetails").asBoolean(false)).getResumeContent();
         if (html == null || html.isBlank()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Unable to render this resume.");
@@ -299,6 +302,19 @@ public class ResumeWorkspace {
             }
             document.save(output);
             return output.toByteArray();
+        }
+    }
+
+    Map<String, Object> analyzePrint(long user, String job) throws IOException {
+        var row = status(user, job);
+        if (!"COMPLETED".equals(row.get("state"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Prepare the PDF first.");
+        }
+        Path pdf = file(job);
+        if (!Files.isRegularFile(pdf)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        String stored = db.queryForObject("SELECT snapshot FROM mp_resume_version WHERE id=?", String.class, row.get("version_id"));
+        try (var document = PDDocument.load(pdf.toFile())) {
+            return ResumeReadability.inspect(document, json.readTree(stored));
         }
     }
 

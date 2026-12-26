@@ -77,6 +77,11 @@ public class ResumeWorkspaceController {
                 .header("Cache-Control", "no-store")
                 .body(resumes.printPreview(resumes.owner(user.getName()), id));
     }
+
+    @GetMapping("/jobs/{id}/analysis")
+    public Map<String, Object> analyzePrint(Principal user, @PathVariable String id) throws IOException {
+        return resumes.analyzePrint(resumes.owner(user.getName()), id);
+    }
     @org.springframework.beans.factory.annotation.Autowired
     private com.make_profile.service.openai.ResumeDetailsAiService extractor;
 

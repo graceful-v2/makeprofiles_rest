@@ -5,6 +5,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$environmentBeforeApi = @{}
+if ($ApiSmoke) {
+    foreach ($key in @('MAKEPROFILES_DB_URL','MAKEPROFILES_DB_USER','MAKEPROFILES_DB_PASSWORD','MAKEPROFILES_JWT_KEY',
+        'MAKEPROFILES_GOOGLE_CLIENT_ID','MAKEPROFILES_GOOGLE_CLIENT_SECRET','MAKEPROFILES_LEGACY_PDF_LISTENER_ENABLED',
+        'MAKEPROFILES_PDF_WORKER_ENABLED','MAKEPROFILES_JOBS_ENABLED','MAKEPROFILES_PAYMENTS_ENABLED',
+        'MAKEPROFILES_CAREER_AI_KEY','MAKEPROFILES_RABBIT_HOST','SPRING_RABBITMQ_PORT','MAKEPROFILES_RABBIT_USER',
+        'MAKEPROFILES_RABBIT_PASSWORD','MAKEPROFILES_RABBIT_VHOST')) {
+        $environmentBeforeApi[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+    }
+}
 $server = Join-Path $MySqlBin 'mysqld.exe'
 $client = Join-Path $MySqlBin 'mysql.exe'
 $admin = Join-Path $MySqlBin 'mysqladmin.exe'
@@ -139,7 +149,7 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
         $login = Invoke-RestMethod -Uri "$apiRoot/auth/login" -Method Post -ContentType 'application/json' -Body ($sample | ConvertTo-Json)
         if (-not $login.token) { throw 'Fixture login failed' }
         $authHeaders = @{Authorization=('Bearer ' + $login.token)}
-        $payload = @{title='Fixture'; profile=@{name='Fixture Profile'; templateName='Basic';
+        $payload = @{title='Fixture'; profile=@{name='Fixture Profile'; templateName='Accessible';
             email='fixture@example.invalid'; mobileNumber='1000000000'; summary='Fixture competencies'}}
         $draft = Invoke-RestMethod -Uri "$apiRoot/career/resumes" -Method Post -Headers $authHeaders -ContentType 'application/json' -Body ($payload | ConvertTo-Json)
         if (-not $draft.id -or $draft.revision -ne 0) { throw 'Draft creation failed' }
@@ -163,6 +173,10 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
                 $job = Invoke-RestMethod -Uri $jobUrl -Headers $authHeaders
             }
             if ($job.state -ne 'COMPLETED' -or $job.pages -ne 1) { throw "Fixture PDF failed ($($job.state), $($job.failure_reason))" }
+            $readability = Invoke-RestMethod -Uri "$jobUrl/analysis" -Headers $authHeaders
+            if ($readability.pages -ne 1 -or $readability.checks.Count -lt 6 -or ($readability.checks | Where-Object {-not $_.passed})) {
+                throw 'The accessible fixture did not pass PDF readability checks'
+            }
             $print = Invoke-WebRequest -Uri "$jobUrl/preview" -Headers $authHeaders
             if ($print.Headers['Content-Type'] -notmatch 'application/pdf') { throw 'The print preview is unavailable' }
             for ($downloadAttempt=0; $downloadAttempt -lt 2; $downloadAttempt++) {
@@ -184,6 +198,9 @@ CREATE TABLE credits (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNIQU
     if ($process -and -not $process.HasExited) {
         & $admin --no-defaults --protocol=PIPE "--socket=$testPipe" --user=root shutdown 2>$null
         if (-not $process.WaitForExit(5000)) { Stop-Process -Id $process.Id }
+    }
+    foreach ($key in $environmentBeforeApi.Keys) {
+        [Environment]::SetEnvironmentVariable($key,$environmentBeforeApi[$key],'Process')
     }
     Write-Output "Isolated MySQL test files: $testData"
 }

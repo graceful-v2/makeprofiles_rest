@@ -53,14 +53,21 @@ public class CareerToolsController {
                 Map.of("label", "Skills listed", "passed", !skills.isEmpty()),
                 Map.of("label", "Education or work history provided", "passed", request.hasHistory()));
         long passed = checks.stream().filter(check -> Boolean.TRUE.equals(check.get("passed"))).count();
+        var advice = new java.util.ArrayList<String>();
+        if (summary.matches("(?is).*\\b([a-z]{3,})\\s+\\1\\b.*")) advice.add("Review repeated words in the summary.");
+        if (summary.matches("(?s).*[^\\s] {2,}[^\\s].*")) advice.add("Remove repeated spaces in the summary.");
+        if (summary.codePoints().filter(Character::isLetter).count() > 20 &&
+                summary.equals(summary.toUpperCase(Locale.ROOT))) advice.add("Use sentence case for the summary.");
+        if (words(summary).size() > 100) advice.add("A shorter summary may be easier to scan.");
         return Map.of("qualityScore", passed * 20, "checks", checks, "matchingTerms", overlap.stream().limit(25).toList(),
-                "unmatchedTerms", missing.stream().limit(25).toList());
+                "unmatchedTerms", missing.stream().limit(25).toList(), "advice", advice);
     }
 
     private static Set<String> words(String text) {
         var words = new TreeSet<String>();
         for (String word : text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}+#.]+")) {
-            if (word.length() >= 3 && !Set.of("the", "for", "and", "with", "are", "you", "will", "our", "this", "from", "your").contains(word))
+            if ((word.length() >= 3 || Set.of("c#", "go", "r").contains(word)) &&
+                    !Set.of("the", "for", "and", "with", "are", "you", "will", "our", "this", "from", "your").contains(word))
                 words.add(word);
         }
         return words;

@@ -4,6 +4,10 @@
 
 <head>
 <#import "Fonts.ftl" as fonts>
+<#function extractmonth input="">
+  <#if input?is_date><#return input?string("MMM yyyy")></#if>
+  <#return input?string>
+</#function>
   <meta charset="utf-8" />
 <@fonts.loadFonts />
 

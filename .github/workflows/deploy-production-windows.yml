@@ -26,6 +26,23 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected runner host.' }
           "VMI3272481 runner identity: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+          $dependency='C:\Program Files\MP-4f0d105\Test-Dependencies.ps1'
+          $hash=(Get-FileHash -LiteralPath $dependency -ErrorAction SilentlyContinue).Hash
+          "Corrected dependency script installed: $($hash -eq '70FF149FED836D0B7D960C6E2D704609FCEC552AE21D56020DE1751462F07B22')"
+          "Worker files staged: $(Test-Path -LiteralPath 'C:\Program Files\MP-CareerPdf-4f0d105\worker.mjs' -PathType Leaf)"
+          "Career storage exists: $(Test-Path -LiteralPath 'C:\Apps\makeprofiles-career-pdf-store' -PathType Container)"
+          $parameterKey='HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
+          $configured=@{}
+          foreach ($value in 'AppEnvironment','AppEnvironmentExtra') {
+              $entries=Get-ItemPropertyValue -LiteralPath $parameterKey -Name $value -ErrorAction SilentlyContinue
+              foreach ($entry in $entries) {
+                  if ($entry -match '^(MAKEPROFILES_RABBIT_HOST|MAKEPROFILES_RABBIT_VHOST|MAKEPROFILES_PDF_WORKER_ENABLED|MAKEPROFILES_PDF_STORE)=(.*)$') { $configured[$Matches[1]]=$Matches[2] }
+              }
+          }
+          "NSSM RabbitMQ host configured: $([bool]$configured.MAKEPROFILES_RABBIT_HOST)"
+          "NSSM RabbitMQ vhost configured: $([bool]$configured.MAKEPROFILES_RABBIT_VHOST)"
+          "NSSM career PDF enabled: $($configured.MAKEPROFILES_PDF_WORKER_ENABLED -eq 'true')"
+          "NSSM expected career store configured: $($configured.MAKEPROFILES_PDF_STORE -eq 'C:\Apps\makeprofiles-career-pdf-store')"
           . .\scripts\MakeProfilesService.ps1
           $manifest = Get-Content -LiteralPath $env:MP_BACKUP_MANIFEST -Raw | ConvertFrom-Json
           Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -ApprovedException
@@ -135,4 +152,5 @@ jobs:
           if (-not $warMatches -or -not $javaMatches -or -not $runningWarMatches -or -not $serviceControl -or -not $writeAccess -or -not $restValid -or -not $uiValid) {
               throw 'The read-only deployment checks did not all pass.'
           }
+
 

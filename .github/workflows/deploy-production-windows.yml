@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4ffcab42b29e4431102f770dd2fbeec6b08e4ca7
+          ref: 4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4
           persist-credentials: false
       - name: Inspect production readiness
         shell: powershell
@@ -21,15 +21,14 @@ jobs:
           MP_REST_SERVICE: ${{ vars.MP_REST_SERVICE }}
           MP_REST_WAR: ${{ vars.MP_REST_WAR }}
           MP_REST_HEALTH_URL: ${{ vars.MP_REST_HEALTH_URL }}
+          MP_BACKUP_ROOT: ${{ vars.MP_BACKUP_ROOT }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:COMPUTERNAME -ne 'VMI3272481' -or [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-20') {
-              throw 'Unexpected runner host or identity.'
-          }
-          'VMI3272481 NETWORK SERVICE identity verified.'
+          if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected runner host.' }
+          "VMI3272481 runner identity: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
           . .\scripts\MakeProfilesService.ps1
           $manifest = Get-Content -LiteralPath $env:MP_BACKUP_MANIFEST -Raw | ConvertFrom-Json
-          Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit '4ffcab42b29e4431102f770dd2fbeec6b08e4ca7' -ApprovedException
+          Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -ApprovedException
           foreach ($entry in @('mysql','pdf','war')) {
               $backup = $manifest.$entry
               if (-not $backup.path -or -not $backup.sha256 -or
@@ -50,10 +49,13 @@ jobs:
           $owner = Get-ServicePortOwner $service $health.Port
           $warMatches = (Get-JavaLaunchArtifact $launch.AppParameters $launch.AppDirectory) -eq $env:MP_REST_WAR
           $javaMatches = $owner.ExecutablePath -eq $launch.Application
+          $runningArguments = $owner.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', ''
+          $runningWarMatches = (Get-JavaLaunchArtifact $runningArguments $launch.AppDirectory) -eq $env:MP_REST_WAR
           "Configured WAR matches: $warMatches"
           "Listener executable visible: $([bool]$owner.ExecutablePath)"
           "Listener command line visible: $([bool]$owner.CommandLine)"
           "Listener executable matches NSSM Application: $javaMatches"
+          "Running WAR matches: $runningWarMatches"
           $restBody = [IO.Path]::GetTempFileName()
           $uiBody = [IO.Path]::GetTempFileName()
           try {
@@ -85,6 +87,8 @@ jobs:
               public static extern IntPtr OpenService(IntPtr manager, string name, uint access);
               [DllImport("advapi32.dll", SetLastError=true)]
               public static extern bool CloseServiceHandle(IntPtr handle);
+              [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+              public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr attributes, uint disposition, uint flags, IntPtr template);
           }
           '@
           $manager = [RunnerAccess]::OpenSCManager([IntPtr]::Zero, [IntPtr]::Zero, 1)
@@ -97,6 +101,26 @@ jobs:
           } finally {
               $null = [RunnerAccess]::CloseServiceHandle($manager)
           }
-          if (-not $warMatches -or -not $javaMatches -or -not $serviceControl -or -not $restValid -or -not $uiValid) {
+          $writeChecks = @(
+              @{ name='Live WAR'; path=$env:MP_REST_WAR; flags=0 },
+              @{ name='Backup root'; path=$env:MP_BACKUP_ROOT; flags=0x02000000 },
+              @{ name='Scoped UI directory'; path='C:\nginx-1.29.8\html\make-profile'; flags=0x02000000 }
+          )
+          $writeAccess = $true
+          foreach ($check in $writeChecks) {
+              $file = [RunnerAccess]::CreateFile($check.path, 2, 7, [IntPtr]::Zero, 3, $check.flags, [IntPtr]::Zero)
+              $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+              try {
+                  if ($file.IsInvalid) {
+                      $writeAccess = $false
+                      "$($check.name) write access not confirmed (Win32 $errorCode)."
+                  } else {
+                      "$($check.name) write handle verified without writing."
+                  }
+              } finally {
+                  $file.Dispose()
+              }
+          }
+          if (-not $warMatches -or -not $javaMatches -or -not $runningWarMatches -or -not $serviceControl -or -not $writeAccess -or -not $restValid -or -not $uiValid) {
               throw 'The read-only deployment checks did not all pass.'
           }

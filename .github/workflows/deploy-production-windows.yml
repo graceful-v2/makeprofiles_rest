@@ -54,18 +54,26 @@ jobs:
           "Listener executable visible: $([bool]$owner.ExecutablePath)"
           "Listener command line visible: $([bool]$owner.CommandLine)"
           "Listener executable matches NSSM Application: $javaMatches"
-          function Get-LocalStatus([uri] $Url, [string] $Label) {
-              $response = & curl.exe --noproxy '*' --silent --output NUL --max-time 10 --write-out '%{http_code} %{redirect_url}' $Url.AbsoluteUri
-              $status, $location = $response -split ' ', 2
-              Write-Host "Current $Label HTTP status: $status"
-              if ($location) {
-                  $redirect = [uri]$location
-                  Write-Host "$Label redirects to $($redirect.Scheme)://$($redirect.Authority)$($redirect.AbsolutePath)"
+          $restBody = [IO.Path]::GetTempFileName()
+          $uiBody = [IO.Path]::GetTempFileName()
+          try {
+              $restStatus = & curl.exe -q --noproxy "*" --proto '=http' --silent --show-error --max-time 10 --output $restBody --write-out '%{http_code}' http://127.0.0.1:8081/templates/get-all
+              $restValid = $false
+              if ($LASTEXITCODE -eq 0 -and $restStatus -eq '200') {
+                  $json = Get-Content -LiteralPath $restBody -Raw
+                  if ($json -and $json.TrimStart().StartsWith('[')) {
+                      $entries = @($json | ConvertFrom-Json)
+                      $restValid = $entries.Count -gt 0 -and -not ($entries | Where-Object { -not $_.id -or [string]::IsNullOrWhiteSpace($_.templateHeaderName) })
+                  }
               }
-              $status
+              "Template catalog HTTP status: $restStatus. Valid populated JSON: $restValid"
+              $uiStatus = & curl.exe -q --noproxy "*" --resolve "makeprofiles.com:443:127.0.0.1" --proto '=https' --silent --show-error --max-time 15 --header 'Accept-Encoding: identity' --output $uiBody --write-out '%{http_code}' https://makeprofiles.com/make-profile/
+              $uiValid = $LASTEXITCODE -eq 0 -and $uiStatus -eq '200' -and
+                  (Get-FileHash -LiteralPath $uiBody).Hash -eq (Get-FileHash -LiteralPath 'C:\nginx-1.29.8\html\make-profile\index.html').Hash
+              "HTTPS MakeProfiles UI HTTP status: $uiStatus. Scoped index hash matches: $uiValid"
+          } finally {
+              Remove-Item -LiteralPath $restBody,$uiBody -Force
           }
-          $restStatus = Get-LocalStatus $health REST
-          $uiStatus = Get-LocalStatus 'http://127.0.0.1/make-profile/' UI
           Get-Service -Name RabbitMQ | Select-Object Name, Status
           Add-Type -TypeDefinition @'
           using System;
@@ -89,6 +97,6 @@ jobs:
           } finally {
               $null = [RunnerAccess]::CloseServiceHandle($manager)
           }
-          if (-not $warMatches -or -not $javaMatches -or -not $serviceControl -or $restStatus -ne '200' -or $uiStatus -ne '200') {
+          if (-not $warMatches -or -not $javaMatches -or -not $serviceControl -or -not $restValid -or -not $uiValid) {
               throw 'The read-only deployment checks did not all pass.'
           }

@@ -3,9 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       readiness_verified:
-        description: Verified MySQL and PDF backups, migration compatibility and production configuration
+        description: Confirm backup evidence, migration compatibility and production configuration
         type: boolean
         required: true
+        default: false
+      approved_mysql_restore_exception:
+        description: Use the release-specific operator approval to skip a fresh MySQL restore rehearsal
+        type: boolean
         default: false
 permissions:
   contents: read
@@ -36,4 +40,7 @@ jobs:
           MP_BACKUP_ROOT: ${{ vars.MP_BACKUP_ROOT }}
           MP_BACKUP_MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
           MP_REST_HEALTH_URL: ${{ vars.MP_REST_HEALTH_URL }}
-        run: .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war'
+          MP_APPROVED_MYSQL_RESTORE_EXCEPTION: ${{ inputs.approved_mysql_restore_exception }}
+        run: |
+          .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' `
+            -ApprovedMySqlRestoreException:($env:MP_APPROVED_MYSQL_RESTORE_EXCEPTION -eq 'true')

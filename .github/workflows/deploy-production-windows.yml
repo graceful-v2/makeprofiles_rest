@@ -54,12 +54,10 @@ jobs:
           "Listener executable visible: $([bool]$owner.ExecutablePath)"
           "Listener command line visible: $([bool]$owner.CommandLine)"
           "Listener executable matches NSSM Application: $javaMatches"
-          foreach ($url in @($health, 'http://127.0.0.1/make-profile/')) {
-              if ((Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 0).StatusCode -ne 200) {
-                  throw 'Local health check failed.'
-              }
-          }
-          'Current REST and UI returned HTTP 200.'
+          $restStatus = & curl.exe --noproxy '*' --silent --output NUL --max-time 10 --write-out '%{http_code}' $health.AbsoluteUri
+          $uiStatus = & curl.exe --noproxy '*' --silent --output NUL --max-time 10 --write-out '%{http_code}' 'http://127.0.0.1/make-profile/'
+          "Current REST HTTP status: $restStatus"
+          "Current UI HTTP status: $uiStatus"
           Get-Service -Name RabbitMQ | Select-Object Name, Status
           Add-Type -TypeDefinition @'
           using System;
@@ -77,10 +75,12 @@ jobs:
           if ($manager -eq [IntPtr]::Zero) { throw 'Cannot open the Windows service manager.' }
           try {
               $handle = [RunnerAccess]::OpenService($manager, 'MakeProfilesProd', 0x30)
-              if ($handle -eq [IntPtr]::Zero) { throw "MakeProfilesProd start/stop access unavailable (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))." }
-              $null = [RunnerAccess]::CloseServiceHandle($handle)
-              'MakeProfilesProd start and stop access verified.'
+              $serviceControl = $handle -ne [IntPtr]::Zero
+              if ($serviceControl) { $null = [RunnerAccess]::CloseServiceHandle($handle) }
+              "MakeProfilesProd start and stop access: $serviceControl"
           } finally {
               $null = [RunnerAccess]::CloseServiceHandle($manager)
           }
-          if (-not $warMatches -or -not $javaMatches) { throw 'Could not verify both the configured WAR and the running Java listener.' }
+          if (-not $warMatches -or -not $javaMatches -or -not $serviceControl -or $restStatus -ne '200' -or $uiStatus -ne '200') {
+              throw 'The read-only deployment checks did not all pass.'
+          }

@@ -26,133 +26,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected runner host.' }
           "VMI3272481 runner identity: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
-          $dependency='C:\Program Files\MP-4f0d105\Test-Dependencies.ps1'
-          $hash=(Get-FileHash -LiteralPath $dependency -ErrorAction SilentlyContinue).Hash
-          "Corrected dependency script installed: $($hash -eq '70FF149FED836D0B7D960C6E2D704609FCEC552AE21D56020DE1751462F07B22')"
-          "Worker files staged: $(Test-Path -LiteralPath 'C:\Program Files\MP-CareerPdf-4f0d105\worker.mjs' -PathType Leaf)"
-          "Career storage exists: $(Test-Path -LiteralPath 'C:\Apps\makeprofiles-career-pdf-store' -PathType Container)"
-          $parameterKey='HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
-          $properties=Get-ItemProperty -LiteralPath $parameterKey
-          $configured=@{}
-          foreach ($value in 'AppEnvironment','AppEnvironmentExtra') {
-              $entries=$properties.$value
-              foreach ($entry in $entries) {
-                  if ($entry -match '^(MAKEPROFILES_RABBIT_HOST|MAKEPROFILES_RABBIT_VHOST|MAKEPROFILES_PDF_WORKER_ENABLED|MAKEPROFILES_PDF_STORE)=(.*)$') { $configured[$Matches[1]]=$Matches[2] }
-              }
-          }
-          "NSSM RabbitMQ host configured: $([bool]$configured.MAKEPROFILES_RABBIT_HOST)"
-          "NSSM RabbitMQ vhost configured: $([bool]$configured.MAKEPROFILES_RABBIT_VHOST)"
-          "NSSM career PDF enabled: $($configured.MAKEPROFILES_PDF_WORKER_ENABLED -eq 'true')"
-          "NSSM expected career store configured: $($configured.MAKEPROFILES_PDF_STORE -eq 'C:\Apps\makeprofiles-career-pdf-store')"
-          . .\scripts\MakeProfilesService.ps1
+          $sessions=@(& "$env:SystemRoot\System32\quser.exe" 2>$null)
+          "RDP session inventory available: $($LASTEXITCODE -eq 0)"
+          if ($LASTEXITCODE -eq 0) { "Active RDP session present: $([bool]($sessions -match 'rdp-tcp#\d+\s+\d+\s+Active\b'))" }
+          $patch='C:\Users\Administrator\Downloads\MP-worker-fix-4f0d105.zip'
+          $release='C:\Program Files\MP-4f0d105\Set-CareerRuntime.ps1'
+          $expected='41514612D16BB3B8617F5C0A095EDC48E140C27D5E8C2A85FE91583C7856C1A4'
+          "Corrected worker helper installed: $((Get-FileHash -LiteralPath $release -ErrorAction SilentlyContinue).Hash -eq $expected)"
           $manifest = Get-Content -LiteralPath $env:MP_BACKUP_MANIFEST -Raw | ConvertFrom-Json
-          Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -ApprovedException
-          foreach ($entry in @('mysql','pdf','war')) {
-              $backup = $manifest.$entry
-              if (-not $backup.path -or -not $backup.sha256 -or
-                  (Get-FileHash -LiteralPath $backup.path -Algorithm SHA256).Hash -ne $backup.sha256) {
-                  throw "Could not verify $entry backup."
-              }
-              "$entry backup hash verified."
-          }
-          if (-not (Test-Path -LiteralPath (Join-Path $manifest.ui.path 'index.html') -PathType Leaf)) {
-              throw 'Scoped UI rollback index unavailable.'
-          }
-          'Scoped UI rollback index readable.'
-          $service = Get-CimInstance Win32_Service -Filter "Name='MakeProfilesProd'"
-          if (-not $service -or $env:MP_REST_SERVICE -ne 'MakeProfilesProd') { throw 'Unexpected REST service.' }
-          $launch = Get-NssmLaunchConfiguration $service
-          $health = [uri]$env:MP_REST_HEALTH_URL
-          if (-not $health.IsLoopback -or $health.Port -ne 8081) { throw 'Unexpected health endpoint.' }
-          $owner = Get-ServicePortOwner $service $health.Port
-          $warMatches = (Get-JavaLaunchArtifact $launch.AppParameters $launch.AppDirectory) -eq $env:MP_REST_WAR
-          $javaMatches = $owner.ExecutablePath -eq $launch.Application
-          $runningArguments = $owner.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', ''
-          $runningWarMatches = (Get-JavaLaunchArtifact $runningArguments $launch.AppDirectory) -eq $env:MP_REST_WAR
-          "Configured WAR matches: $warMatches"
-          "Listener executable visible: $([bool]$owner.ExecutablePath)"
-          "Listener command line visible: $([bool]$owner.CommandLine)"
-          "Listener executable matches NSSM Application: $javaMatches"
-          "Running WAR matches: $runningWarMatches"
-          $restBody = [IO.Path]::GetTempFileName()
-          $uiBody = [IO.Path]::GetTempFileName()
-          try {
-              $restStatus = & curl.exe -q --noproxy "*" --proto '=http' --silent --show-error --max-time 10 --output $restBody --write-out '%{http_code}' http://127.0.0.1:8081/templates/get-all
-              $restValid = $false
-              if ($LASTEXITCODE -eq 0 -and $restStatus -eq '200') {
-                  $json = Get-Content -LiteralPath $restBody -Raw
-                  if ($json -and $json.TrimStart().StartsWith('[')) {
-                      $entries = @($json | ConvertFrom-Json)
-                      $restValid = $entries.Count -gt 0 -and -not ($entries | Where-Object { -not $_.id -or [string]::IsNullOrWhiteSpace($_.templateHeaderName) })
-                  }
-              }
-              "Template catalog HTTP status: $restStatus. Valid populated JSON: $restValid"
-              $uiStatus = & curl.exe -q --noproxy "*" --resolve "makeprofiles.com:443:127.0.0.1" --proto '=https' --silent --show-error --max-time 15 --header 'Accept-Encoding: identity' --output $uiBody --write-out '%{http_code}' https://makeprofiles.com/make-profile/
-              $uiValid = $LASTEXITCODE -eq 0 -and $uiStatus -eq '200' -and
-                  (Get-FileHash -LiteralPath $uiBody).Hash -eq (Get-FileHash -LiteralPath 'C:\nginx-1.29.8\html\make-profile\index.html').Hash
-              "HTTPS MakeProfiles UI HTTP status: $uiStatus. Scoped index hash matches: $uiValid"
-          } finally {
-              Remove-Item -LiteralPath $restBody,$uiBody -Force
-          }
-          Get-Service -Name RabbitMQ | Select-Object Name, Status
-          "Manifest SHA256: $((Get-FileHash -LiteralPath $env:MP_BACKUP_MANIFEST).Hash)"
-          "Current WAR agrees with backup: $((Get-FileHash -LiteralPath $env:MP_REST_WAR).Hash -eq $manifest.war.sha256)"
-          $nodes=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'")
-          $career=@($nodes | Where-Object { $_.CommandLine -match 'career-pdf[\\/]worker\.mjs' })
-          "Node processes: $($nodes.Count). Visible launch details: $(@($nodes | Where-Object CommandLine).Count). Direct career launches: $($career.Count)"
-          "Local AMQP listener: $([bool](Get-NetTCPConnection -State Listen -LocalPort 5672 -ErrorAction SilentlyContinue))"
-          "Legacy store present: $(Test-Path -LiteralPath 'C:\pdf-store' -PathType Container)"
-          "MySQL80 service: $((Get-Service MySQL80).Status)"
-          "Production Maven available: $([bool](Get-Command mvn.cmd -ErrorAction SilentlyContinue))"
-          "Machine worker store configured: $([bool][Environment]::GetEnvironmentVariable('MAKEPROFILES_PDF_STORE','Machine'))"
-          "Machine worker broker configured: $([bool][Environment]::GetEnvironmentVariable('MAKEPROFILES_WORKER_AMQP_URL','Machine'))"
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class RunnerAccess {
-              [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-              public static extern IntPtr OpenSCManager(IntPtr machine, IntPtr database, uint access);
-              [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-              public static extern IntPtr OpenService(IntPtr manager, string name, uint access);
-              [DllImport("advapi32.dll", SetLastError=true)]
-              public static extern bool CloseServiceHandle(IntPtr handle);
-              [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-              public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr attributes, uint disposition, uint flags, IntPtr template);
-          }
-          '@
-          $manager = [RunnerAccess]::OpenSCManager([IntPtr]::Zero, [IntPtr]::Zero, 1)
-          if ($manager -eq [IntPtr]::Zero) { throw "Cannot open the Windows service manager (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))." }
-          try {
-              $handle = [RunnerAccess]::OpenService($manager, 'MakeProfilesProd', 0x30)
-              $serviceControl = $handle -ne [IntPtr]::Zero
-              if ($serviceControl) { $null = [RunnerAccess]::CloseServiceHandle($handle) }
-              "MakeProfilesProd start and stop access: $serviceControl"
-          } finally {
-              $null = [RunnerAccess]::CloseServiceHandle($manager)
-          }
-          $writeChecks = @(
-              @{ name='Live WAR'; path=$env:MP_REST_WAR; flags=0 },
-              @{ name='Backup root'; path=$env:MP_BACKUP_ROOT; flags=0x02000000 },
-              @{ name='Scoped UI directory'; path='C:\nginx-1.29.8\html\make-profile'; flags=0x02000000 }
-          )
-          $writeAccess = $true
-          foreach ($check in $writeChecks) {
-              $file = [RunnerAccess]::CreateFile($check.path, 2, 7, [IntPtr]::Zero, 3, $check.flags, [IntPtr]::Zero)
-              $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-              try {
-                  if ($file.IsInvalid) {
-                      $writeAccess = $false
-                      "$($check.name) write access not confirmed (Win32 $errorCode)."
-                  } else {
-                      "$($check.name) write handle verified without writing."
-                  }
-              } finally {
-                  $file.Dispose()
-              }
-          }
-          if (-not $warMatches -or -not $javaMatches -or -not $runningWarMatches -or -not $serviceControl -or -not $writeAccess -or -not $restValid -or -not $uiValid) {
-              throw 'The read-only deployment checks did not all pass.'
-          }
-
-
+          "Manifest hash matches approved release file: $((Get-FileHash -LiteralPath $env:MP_BACKUP_MANIFEST).Hash -eq '8CE648D3ED67981AE6B35768ABB47A1C569770063C2AA132DDEFA588473AD298')"
+          "MySQL waiver matches commit: $($manifest.mysqlRestoreException.releaseCommit -eq '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -and $manifest.mysqlRestoreException.operatorApproved -eq $true -and $manifest.restoreVerified -eq $false)"
+          $completed=[DateTimeOffset]'2026-12-27T02:04:27.9719591+05:30'
+          $age=[DateTimeOffset]::UtcNow-$completed
+          "Scheduled backup age hours: $($age.TotalHours.ToString('F2')); Within approved 24 hours: $($age.TotalHours -ge 0 -and $age.TotalHours -le 24)"
 

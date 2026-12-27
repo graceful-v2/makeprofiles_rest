@@ -48,8 +48,12 @@ jobs:
           $health = [uri]$env:MP_REST_HEALTH_URL
           if (-not $health.IsLoopback -or $health.Port -ne 8081) { throw 'Unexpected health endpoint.' }
           $owner = Get-ServicePortOwner $service $health.Port
-          if ((Get-JavaLaunchArtifact $launch.AppParameters $launch.AppDirectory) -ne $env:MP_REST_WAR -or
-              $owner.ExecutablePath -ne $launch.Application) { throw 'Unexpected WAR or Java listener.' }
+          $warMatches = (Get-JavaLaunchArtifact $launch.AppParameters $launch.AppDirectory) -eq $env:MP_REST_WAR
+          $javaMatches = $owner.ExecutablePath -eq $launch.Application
+          "Configured WAR matches: $warMatches"
+          "Listener executable visible: $([bool]$owner.ExecutablePath)"
+          "Listener command line visible: $([bool]$owner.CommandLine)"
+          "Listener executable matches NSSM Application: $javaMatches"
           foreach ($url in @($health, 'http://127.0.0.1/make-profile/')) {
               if ((Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 0).StatusCode -ne 200) {
                   throw 'Local health check failed.'
@@ -79,3 +83,4 @@ jobs:
           } finally {
               $null = [RunnerAccess]::CloseServiceHandle($manager)
           }
+          if (-not $warMatches -or -not $javaMatches) { throw 'Could not verify both the configured WAR and the running Java listener.' }

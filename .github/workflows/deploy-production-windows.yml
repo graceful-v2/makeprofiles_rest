@@ -33,10 +33,13 @@ jobs:
           $release='C:\Program Files\MP-4f0d105\Set-CareerRuntime.ps1'
           $expected='41514612D16BB3B8617F5C0A095EDC48E140C27D5E8C2A85FE91583C7856C1A4'
           "Corrected worker helper installed: $((Get-FileHash -LiteralPath $release -ErrorAction SilentlyContinue).Hash -eq $expected)"
+          $workerCheck='C:\Program Files\MP-4f0d105\Test-Worker.ps1'
+          "Corrected worker health helper installed: $((Get-FileHash -LiteralPath $workerCheck -ErrorAction SilentlyContinue).Hash -eq '9E64FD88859A971A9BE1F9145FE4E3B7B025970C35C1FC7CE23ABDA6345D4EFA')"
           $manifest = Get-Content -LiteralPath $env:MP_BACKUP_MANIFEST -Raw | ConvertFrom-Json
           "Manifest hash matches approved release file: $((Get-FileHash -LiteralPath $env:MP_BACKUP_MANIFEST).Hash -eq '8CE648D3ED67981AE6B35768ABB47A1C569770063C2AA132DDEFA588473AD298')"
           "MySQL waiver matches commit: $($manifest.mysqlRestoreException.releaseCommit -eq '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -and $manifest.mysqlRestoreException.operatorApproved -eq $true -and $manifest.restoreVerified -eq $false)"
           $completed=[DateTimeOffset]'2026-12-27T02:04:27.9719591+05:30'
           $age=[DateTimeOffset]::UtcNow-$completed
           "Scheduled backup age hours: $($age.TotalHours.ToString('F2')); Within approved 24 hours: $($age.TotalHours -ge 0 -and $age.TotalHours -le 24)"
+
 

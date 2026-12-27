@@ -77,6 +77,17 @@ jobs:
               Remove-Item -LiteralPath $restBody,$uiBody -Force
           }
           Get-Service -Name RabbitMQ | Select-Object Name, Status
+          "Manifest SHA256: $((Get-FileHash -LiteralPath $env:MP_BACKUP_MANIFEST).Hash)"
+          "Current WAR agrees with backup: $((Get-FileHash -LiteralPath $env:MP_REST_WAR).Hash -eq $manifest.war.sha256)"
+          $nodes=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'")
+          $career=@($nodes | Where-Object { $_.CommandLine -match 'career-pdf[\\/]worker\.mjs' })
+          "Node processes: $($nodes.Count). Visible launch details: $(@($nodes | Where-Object CommandLine).Count). Direct career launches: $($career.Count)"
+          "Local AMQP listener: $([bool](Get-NetTCPConnection -State Listen -LocalPort 5672 -ErrorAction SilentlyContinue))"
+          "Legacy store present: $(Test-Path -LiteralPath 'C:\pdf-store' -PathType Container)"
+          "MySQL80 service: $((Get-Service MySQL80).Status)"
+          "Production Maven available: $([bool](Get-Command mvn.cmd -ErrorAction SilentlyContinue))"
+          "Machine worker store configured: $([bool][Environment]::GetEnvironmentVariable('MAKEPROFILES_PDF_STORE','Machine'))"
+          "Machine worker broker configured: $([bool][Environment]::GetEnvironmentVariable('MAKEPROFILES_WORKER_AMQP_URL','Machine'))"
           Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
@@ -124,3 +135,4 @@ jobs:
           if (-not $warMatches -or -not $javaMatches -or -not $runningWarMatches -or -not $serviceControl -or -not $writeAccess -or -not $restValid -or -not $uiValid) {
               throw 'The read-only deployment checks did not all pass.'
           }
+

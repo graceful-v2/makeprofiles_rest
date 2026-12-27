@@ -4,7 +4,9 @@ The production workflows require an authorized Windows X64 self-hosted runner re
 
 ## Provisioning
 
-Provision the dedicated REST Windows service with its approved service wrapper and production environment. Its service command line must contain the absolute live WAR path. Provision the existing MakeProfiles UI directory and confirm it contains only the MakeProfiles application. Grant the runner identity access to those paths, the dedicated service control rights and a protected backup directory. Install Java 17, Maven, Node 20 and npm as required by the respective jobs.
+Verify the dedicated `MakeProfilesProd` Windows service and production environment. Run `scripts/Get-MakeProfilesProductionInventory.ps1` on VMI3272481 to inspect NSSM and identify the Java listener without displaying raw arguments. The deployment expects NSSM to launch Java directly with `-jar`. It resolves relative WAR paths against `AppDirectory` and checks that the configured WAR and the running listener agree. A classpath, argument file or exploded deployment requires a reviewed deployment procedure before the workflow can run. Confirm HURECOM uses a separate artifact, especially if the working directory is shared.
+
+Verify the existing MakeProfiles UI directory and confirm it contains only the MakeProfiles application. Grant the runner identity access to those paths, the dedicated service control rights and a protected backup directory. Install Java 17, Maven, Node 20 and npm as required by the respective jobs. Compare free space with the size of the WAR, UI, database and PDF backups and the runner build workspace. Use approved protected backup storage when the system drive lacks capacity.
 
 Set these production environment variables in GitHub to non-secret values.
 

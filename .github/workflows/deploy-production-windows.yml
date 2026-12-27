@@ -16,7 +16,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/master' && inputs.readiness_verified
     runs-on: [self-hosted, Windows, X64, makeprofiles-production]
-    environment: production
+    environment: makeprofiles-production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

@@ -32,9 +32,10 @@ jobs:
           "Worker files staged: $(Test-Path -LiteralPath 'C:\Program Files\MP-CareerPdf-4f0d105\worker.mjs' -PathType Leaf)"
           "Career storage exists: $(Test-Path -LiteralPath 'C:\Apps\makeprofiles-career-pdf-store' -PathType Container)"
           $parameterKey='HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
+          $properties=Get-ItemProperty -LiteralPath $parameterKey
           $configured=@{}
           foreach ($value in 'AppEnvironment','AppEnvironmentExtra') {
-              $entries=Get-ItemPropertyValue -LiteralPath $parameterKey -Name $value -ErrorAction SilentlyContinue
+              $entries=$properties.$value
               foreach ($entry in $entries) {
                   if ($entry -match '^(MAKEPROFILES_RABBIT_HOST|MAKEPROFILES_RABBIT_VHOST|MAKEPROFILES_PDF_WORKER_ENABLED|MAKEPROFILES_PDF_STORE)=(.*)$') { $configured[$Matches[1]]=$Matches[2] }
               }
@@ -152,5 +153,6 @@ jobs:
           if (-not $warMatches -or -not $javaMatches -or -not $runningWarMatches -or -not $serviceControl -or -not $writeAccess -or -not $restValid -or -not $uiValid) {
               throw 'The read-only deployment checks did not all pass.'
           }
+
 
 

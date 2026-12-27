@@ -1,6 +1,6 @@
 # Windows production deployment
 
-The production workflows require an authorized Windows X64 self-hosted runner registered for each repository or an organization runner group granting both repositories access. Assign the additional label `makeprofiles-production` only to the intended production host. Use protected `production` environments and required reviewers. Deployments are manual from master.
+The production workflows require an authorized Windows X64 self-hosted runner registered for each repository or an organization runner group granting both repositories access. Assign the additional label `makeprofiles-production` only to the intended production host. Configure deployment protection and required reviewers in the REST `makeprofiles-production` environment and the UI `production` environment. Deployments are manual from master.
 
 ## Provisioning
 
@@ -20,7 +20,9 @@ Set these production environment variables in GitHub to non-secret values.
 | MP_BACKUP_ROOT | Protected existing backup directory |
 | MP_BACKUP_MANIFEST | Absolute path to the verified backup manifest |
 
-The REST manifest is JSON with `mysql` and `pdf` objects, each containing an absolute `path` to a backup archive and its `sha256` hash. Set `restoreVerified` to true after a successful independent restore rehearsal. Keep backups recent and protected under the organization's retention policy.
+The REST manifest is JSON with `mysql` and `pdf` objects, each containing an absolute `path` to a backup archive and its `sha256` hash. Use the latest successful scheduled MySQL backup that covers MakeProfiles and meets the recovery policy. Match the backup hash to the artifact in the successful isolated restore record. Set `restoreVerified` to true only after verifying that record and purchased PDF backup coverage. Keep backups recent and protected under the organization's retention policy.
+
+On VMI3272481, run `scripts/New-MakeProfilesBackupManifest.ps1` with the backup paths, hashes from the restore and PDF coverage records, the scheduler's completion time, and the approved maximum backup age. The script verifies both hashes and copies the current WAR and scoped UI into the protected backup directory. Use the printed path as `MP_BACKUP_MANIFEST` in the REST environment.
 
 Configure secrets in the service identity's approved secret store. Verify database credentials, JWT key, RabbitMQ host and dedicated vhost, PDF store permissions and three dedicated PM2 workers under the correct identity. Verify Chromium and the worker storage paths. Leave AI, payments and scheduled feeds disabled until configured and approved. These workflows leave service credentials and existing worker configuration in place.
 

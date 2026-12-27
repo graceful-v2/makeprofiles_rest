@@ -1,0 +1,31 @@
+# Windows production deployment
+
+The production workflows require an authorized Windows X64 self-hosted runner registered for each repository or an organization runner group granting both repositories access. Assign the additional label `makeprofiles-production` only to the intended production host. Use protected `production` environments and required reviewers. Deployments are manual from master.
+
+## Provisioning
+
+Provision the dedicated REST Windows service with its approved service wrapper and production environment. Its service command line must contain the absolute live WAR path. Provision the existing MakeProfiles UI directory and confirm it contains only the MakeProfiles application. Grant the runner identity access to those paths, the dedicated service control rights and a protected backup directory. Install Java 17, Maven, Node 20 and npm as required by the respective jobs.
+
+Set these production environment variables in GitHub to non-secret values.
+
+| Variable | Value |
+| --- | --- |
+| MP_REST_SERVICE | Dedicated Windows service name |
+| MP_REST_WAR | Absolute existing live WAR path |
+| MP_REST_HEALTH_URL | Local HTTP or HTTPS readiness endpoint returning 200 |
+| MP_UI_LIVE | Absolute existing MakeProfiles UI directory |
+| MP_UI_HEALTH_URL | Local URL serving the MakeProfiles index |
+| MP_BACKUP_ROOT | Protected existing backup directory |
+| MP_BACKUP_MANIFEST | Absolute path to the verified backup manifest |
+
+The REST manifest is JSON with `mysql` and `pdf` objects, each containing an absolute `path` to a backup archive and its `sha256` hash. Set `restoreVerified` to true after a successful independent restore rehearsal. Keep backups recent and protected under the organization's retention policy.
+
+Configure secrets in the service identity's approved secret store. Verify database credentials, JWT key, RabbitMQ host and dedicated vhost, PDF store permissions and three dedicated PM2 workers under the correct identity. Verify Chromium and the worker storage paths. Leave AI, payments and scheduled feeds disabled until configured and approved. These workflows leave service credentials and existing worker configuration in place.
+
+## Release
+
+Verify the production schema against V001–V007, including existing payment and password reset columns and indexes. Apply only reviewed migrations through the authorized database process after verified backups. The workflows do not execute migrations or change RabbitMQ, PM2 or MySQL.
+
+Dispatch REST from master after confirming backups, migrations and readiness. The workflow backs up and hashes the current WAR, restarts only the configured service, checks its local health and restores the previous WAR if health fails. Verify the dedicated workers and candidate journey with an approved account before dispatching UI from master. UI checks REST health, backs up and hashes the existing UI files, copies the build without deleting existing files and restores the backup on failure. Confirm landing page and public URL after deployment.
+
+For manual rollback, stop the dedicated REST service, restore the recorded previous WAR and start the service. Restore the recorded UI backup to the scoped application directory. Verify health and preserve database writes and purchased PDFs. Database restore requires a separate reconciliation plan.

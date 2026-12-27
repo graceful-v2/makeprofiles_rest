@@ -14,9 +14,9 @@ Set these production environment variables in GitHub to non-secret values.
 | --- | --- |
 | MP_REST_SERVICE | Dedicated Windows service name |
 | MP_REST_WAR | Absolute existing live WAR path |
-| MP_REST_HEALTH_URL | Local HTTP or HTTPS readiness endpoint returning 200 |
+| MP_REST_HEALTH_URL | `http://127.0.0.1:8081/templates/get-all`, with HTTP 200 and a populated template catalog |
 | MP_UI_LIVE | Absolute existing MakeProfiles UI directory |
-| MP_UI_HEALTH_URL | Local URL serving the MakeProfiles index |
+| MP_UI_HEALTH_URL | `https://makeprofiles.com/make-profile/`, resolved to the local Nginx listener by the deployment check |
 | MP_BACKUP_ROOT | Protected existing backup directory |
 | MP_BACKUP_MANIFEST | Absolute path to the verified backup manifest |
 

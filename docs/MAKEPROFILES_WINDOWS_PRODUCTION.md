@@ -24,6 +24,8 @@ The REST manifest is JSON with `mysql` and `pdf` objects, each containing an abs
 
 On VMI3272481, run `scripts/New-MakeProfilesBackupManifest.ps1` with the backup paths, hashes from the restore and PDF coverage records, the scheduler's completion time, and the approved maximum backup age. The script verifies both hashes and copies the current WAR and scoped UI into the protected backup directory. Use the printed path as `MP_BACKUP_MANIFEST` in the REST environment.
 
+For the production upgrade using the scheduled SQL with SHA-256 `7925E5984360A607F604BB03F706529907FDEAC7E0668A6EC97F603B0AE8AFF1`, the operator approved skipping a fresh MySQL restore rehearsal. Run the same script with `-OperatorApprovedMySqlRestoreException -PdfCoverageVerified -ReleaseCommit <full REST master SHA>` in place of the verified-restore options. The manifest records `restoreVerified: false` and the release commit. Dispatch REST with both `readiness_verified` and `approved_mysql_restore_exception` set only after the remaining checks pass. The workflow verifies both backup hashes and rejects the exception for a different commit or SQL file.
+
 Configure secrets in the service identity's approved secret store. Verify database credentials, JWT key, RabbitMQ host and dedicated vhost, PDF store permissions and three dedicated PM2 workers under the correct identity. Verify Chromium and the worker storage paths. Leave AI, payments and scheduled feeds disabled until configured and approved. These workflows leave service credentials and existing worker configuration in place.
 
 ## Release

@@ -1,3 +1,25 @@
+function Assert-MySqlRestoreEvidence {
+    param($Manifest, [string] $ReleaseCommit, [switch] $ApprovedException)
+
+    if ($Manifest.restoreVerified -isnot [bool]) { throw 'Record the MySQL restore outcome as a JSON boolean.' }
+    if ($Manifest.restoreVerified) {
+        if ($ApprovedException -or $Manifest.mysqlRestoreException) { throw 'Conflicting MySQL restore evidence.' }
+        return
+    }
+
+    $waiver = $Manifest.mysqlRestoreException
+    if (-not $ApprovedException -or $waiver.operatorApproved -isnot [bool] -or -not $waiver.operatorApproved -or
+        $waiver.freshRestorePerformed -isnot [bool] -or $waiver.freshRestorePerformed -or
+        $ReleaseCommit -notmatch '^[a-f0-9]{40}$' -or $waiver.releaseCommit -ne $ReleaseCommit -or
+        [string]::IsNullOrWhiteSpace($waiver.reason)) {
+        throw 'An unverified MySQL restore requires explicit operator approval for this release commit.'
+    }
+    if ($Manifest.mysql.sha256 -ne '7925E5984360A607F604BB03F706529907FDEAC7E0668A6EC97F603B0AE8AFF1') {
+        throw 'The MySQL restore exception applies only to the approved scheduled backup.'
+    }
+    Write-Output "Operator-approved MySQL restore exception for $ReleaseCommit. Fresh restore rehearsal was skipped."
+}
+
 function Get-NssmLaunchConfiguration {
     param($Service)
 

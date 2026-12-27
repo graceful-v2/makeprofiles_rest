@@ -1,4 +1,7 @@
-param([Parameter(Mandatory)][string] $Artifact)
+param(
+    [Parameter(Mandatory)][string] $Artifact,
+    [switch] $ApprovedMySqlRestoreException
+)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'MakeProfilesService.ps1')
@@ -52,9 +55,8 @@ foreach ($kind in @('mysql','pdf')) {
         throw "$kind backup hash mismatch."
     }
 }
-if ($manifest.restoreVerified -isnot [bool] -or -not $manifest.restoreVerified) {
-    throw 'Backup restore verification must be recorded by the operator.'
-}
+Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit $env:GITHUB_SHA `
+    -ApprovedException:$ApprovedMySqlRestoreException
 $backupDir = Join-Path $env:MP_BACKUP_ROOT ('rest-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $backupDir | Out-Null
 $backup = Join-Path $backupDir 'previous.war'

@@ -9,7 +9,9 @@ foreach ($name in @('MP_REST_SERVICE','MP_REST_WAR','MP_BACKUP_ROOT','MP_BACKUP_
     if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing configuration: $name" }
 }
 $health = [uri]$env:MP_REST_HEALTH_URL
-if (-not $health.IsLoopback -or $health.Scheme -notin @('http','https')) { throw 'Health URL must be local.' }
+if ($health.AbsoluteUri -cne 'http://127.0.0.1:8081/templates/get-all' -or $health.UserInfo) {
+    throw 'Use the MakeProfiles loopback template catalog as the REST readiness probe.'
+}
 $service = Get-CimInstance Win32_Service | Where-Object Name -EQ $env:MP_REST_SERVICE
 if (-not $service -or $service.State -ne 'Running') { throw 'Dedicated REST service must be running.' }
 $live = (Resolve-Path -LiteralPath $env:MP_REST_WAR).Path
@@ -65,15 +67,30 @@ if ((Get-FileHash $live).Hash -ne (Get-FileHash $backup).Hash) { throw 'WAR back
 function Test-RestHealth {
     $deadline = (Get-Date).AddMinutes(2)
     do {
+        $body = [IO.Path]::GetTempFileName()
         try {
             $current = Get-CimInstance Win32_Service | Where-Object Name -EQ $service.Name
             $null = Get-ServicePortOwner $current $health.Port
-            if ((Invoke-WebRequest -Uri $health -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 0).StatusCode -eq 200) { return $true }
-        } catch {}
+            $status = & curl.exe -q --noproxy "*" --proto '=http' --silent --show-error --max-time 10 `
+                --output $body --write-out '%{http_code}' -- $health.AbsoluteUri
+            if ($LASTEXITCODE -eq 0 -and $status -eq '200') {
+                $json = Get-Content -LiteralPath $body -Raw
+                if ($json -and $json.TrimStart().StartsWith('[')) {
+                    $templates = @($json | ConvertFrom-Json)
+                    if ($templates.Count -gt 0 -and
+                        -not ($templates | Where-Object { -not $_.id -or [string]::IsNullOrWhiteSpace($_.templateHeaderName) })) {
+                        return $true
+                    }
+                }
+            }
+        } catch {} finally {
+            Remove-Item -LiteralPath $body -Force
+        }
         Start-Sleep -Seconds 3
     } while ((Get-Date) -lt $deadline)
     return $false
 }
+if (-not (Test-RestHealth)) { throw 'The current REST service did not return a valid template catalog.' }
 try {
     Stop-Service -Name $service.Name
     Copy-Item -LiteralPath $Artifact -Destination $live -Force

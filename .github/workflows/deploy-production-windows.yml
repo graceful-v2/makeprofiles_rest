@@ -54,25 +54,33 @@ jobs:
           "Listener executable visible: $([bool]$owner.ExecutablePath)"
           "Listener command line visible: $([bool]$owner.CommandLine)"
           "Listener executable matches NSSM Application: $javaMatches"
-          $restStatus = & curl.exe --noproxy '*' --silent --output NUL --max-time 10 --write-out '%{http_code}' $health.AbsoluteUri
-          $uiStatus = & curl.exe --noproxy '*' --silent --output NUL --max-time 10 --write-out '%{http_code}' 'http://127.0.0.1/make-profile/'
-          "Current REST HTTP status: $restStatus"
-          "Current UI HTTP status: $uiStatus"
+          function Get-LocalStatus([uri] $Url, [string] $Label) {
+              $response = & curl.exe --noproxy '*' --silent --output NUL --max-time 10 --write-out '%{http_code} %{redirect_url}' $Url.AbsoluteUri
+              $status, $location = $response -split ' ', 2
+              Write-Host "Current $Label HTTP status: $status"
+              if ($location) {
+                  $redirect = [uri]$location
+                  Write-Host "$Label redirects to $($redirect.Scheme)://$($redirect.Authority)$($redirect.AbsolutePath)"
+              }
+              $status
+          }
+          $restStatus = Get-LocalStatus $health REST
+          $uiStatus = Get-LocalStatus 'http://127.0.0.1/make-profile/' UI
           Get-Service -Name RabbitMQ | Select-Object Name, Status
           Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
           public static class RunnerAccess {
-              [DllImport("advapi32.dll", SetLastError=true)]
-              public static extern IntPtr OpenSCManager(string machine, string database, uint access);
+              [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+              public static extern IntPtr OpenSCManager(IntPtr machine, IntPtr database, uint access);
               [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
               public static extern IntPtr OpenService(IntPtr manager, string name, uint access);
               [DllImport("advapi32.dll", SetLastError=true)]
               public static extern bool CloseServiceHandle(IntPtr handle);
           }
           '@
-          $manager = [RunnerAccess]::OpenSCManager($null, $null, 1)
-          if ($manager -eq [IntPtr]::Zero) { throw 'Cannot open the Windows service manager.' }
+          $manager = [RunnerAccess]::OpenSCManager([IntPtr]::Zero, [IntPtr]::Zero, 1)
+          if ($manager -eq [IntPtr]::Zero) { throw "Cannot open the Windows service manager (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))." }
           try {
               $handle = [RunnerAccess]::OpenService($manager, 'MakeProfilesProd', 0x30)
               $serviceControl = $handle -ne [IntPtr]::Zero

@@ -26,21 +26,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected runner host.' }
           "VMI3272481 runner identity: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
-          $path='C:\Apps\makeprofiles-production-backups\makeprofiles-4f0d105-20261228-020005-manifest.json'
-          if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
-              'Successor manifest absent or unreadable to runner.'
+          $sessions=@(& "$env:SystemRoot\System32\quser.exe" 2>$null)
+          if ($LASTEXITCODE -eq 0) { "Active RDP session present: $([bool]($sessions -match 'rdp-tcp#\d+\s+\d+\s+Active\b'))" }
+          foreach ($log in 'C:\HurecomBackups\backup.log','C:\HurecomBackups\backup.txt') {
+              try { $lines=@(Get-Content -LiteralPath $log -ErrorAction Stop) } catch { continue }
+              "Readable backup log: $log"
+              for ($i=0;$i -lt $lines.Count;$i++) {
+                  $line=$lines[$i]
+                  if ($line -notmatch '2026-12-28|28-12-2026|12/28/2026|28/12/2026') {continue}
+                  $stamp=[regex]::Match($line,'(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})[ T]+\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:\d{2})?').Value
+                  $archive=[regex]::Match($line,'HURECOM_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.7z').Value
+                  $terms=@([regex]::Matches($line,'(?i)\b(?:backup|archive|compression|compressed|sql|created|success|successfully|completed|finished|failed|error|uploaded|upload|deleted|started)\b') | ForEach-Object Value)
+                  "Log line $($i+1) timestamp=$stamp archive=$archive terms=$($terms -join ',')"
+              }
               exit 0
           }
-          $m=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-          $hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-          $completed=[DateTimeOffset]::Parse($m.mysql.completedAt)
-          $now=[DateTimeOffset]::UtcNow
-          "Successor manifest SHA256: $hash"
-          "Expected SQL and archive hashes: $($m.mysql.sha256 -ceq '242AB96186F1FF427BB9B309D53BBCBA97E0FF8D46573AC5AB7CFEB4110BB6B3' -and $m.mysql.archiveSha256 -ceq '0056EC6CBC0569EB0F2B2857D407AF4D17FF2D5A930DF4C2B8DC6706198CB352')"
-          "Expected release and explicit waiver: $($m.mysqlRestoreException.releaseCommit -ceq '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -and $m.mysqlRestoreException.operatorApproved -eq $true -and $m.restoreVerified -eq $false -and $m.mysqlRestoreException.freshRestorePerformed -eq $false)"
-          "Expected completion and freshness: $($completed -eq [DateTimeOffset]'2026-12-28T02:04:27.2080058+05:30' -and $m.mysql.maximumAgeHours -eq 24 -and $now -ge $completed -and $now -le $completed.AddHours(24))"
-          $stage='C:\Program Files\MP-4f0d105\binding-20261228-020005'
-          foreach ($name in 'Invoke-Release.ps1','Invoke-Upgrade.ps1') {
-              $file=Join-Path $stage $name
-              if (Test-Path -LiteralPath $file -PathType Leaf) { "$name staged SHA256: $((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)" }
-          }
+          'Backup log is unavailable to this runner.'

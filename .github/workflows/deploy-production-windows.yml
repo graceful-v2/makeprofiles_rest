@@ -1,4 +1,4 @@
-name: Identify missing MakeProfiles property
+name: Check MakeProfiles required configuration presence
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,12 +9,15 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Identify unresolved property names only
+      - name: Check configuration presence without revealing values
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
           $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
-          $lines=@(Get-Content -LiteralPath $cfg.AppStdout -Tail 6000)
-          $keys=@(foreach($line in $lines){$m=[regex]::Match($line,"Could not resolve placeholder '([A-Za-z_][A-Za-z0-9_.-]{1,100})'");if($m.Success){$m.Groups[1].Value}})
-          $keys | Sort-Object -Unique | ForEach-Object {"MissingPropertyName=$_"}
+          $entries=@($cfg.AppEnvironment)+@($cfg.AppEnvironmentExtra)
+          foreach($name in 'MAKEPROFILES_JWT_KEY','MAKEPROFILES_GOOGLE_CLIENT_ID','MAKEPROFILES_GOOGLE_CLIENT_SECRET','JWT_SECRET','JWT_SECRET_KEY','JWT_KEY'){
+            $inService=[bool](@($entries | Where-Object {$_ -and $_.StartsWith("$name=") -and $_.Length -gt $name.Length+1}).Count)
+            $machine=![string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Machine'))
+            "$name ServiceConfigured=$inService MachineConfigured=$machine"
+          }

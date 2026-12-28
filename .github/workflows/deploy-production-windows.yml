@@ -1,6 +1,5 @@
-name: Inspect MakeProfiles deployed REST
-on:
-  workflow_dispatch:
+name: Inspect MakeProfiles release state
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
@@ -10,23 +9,25 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Verify deployment read-only
+      - name: Inspect staged and live state
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
-          $war='C:\Apps\hurecomv2rest\profilev2rest.war'
           $root='C:\Program Files\MP-4f0d105'
-          $hash=(Get-FileHash -LiteralPath $war -Algorithm SHA256).Hash
-          "LiveWarSHA256=$hash; MatchesTarget=$($hash -eq 'E67C69FB728129FBBA866A74A931765D5196F790D9BF6FA57C362B216F2690FF')"
-          Get-CimInstance Win32_Service | Where-Object Name -in @('MakeProfilesProd','HurecomProd') | Select-Object Name,State,ProcessId | Format-List
-          foreach($url in @('http://127.0.0.1:8081/actuator/health','http://127.0.0.1:8081/templates/get-all')){
-            try{$res=Invoke-WebRequest -UseBasicParsing -Uri $url -MaximumRedirection 0 -TimeoutSec 20; "URL=$url Status=$($res.StatusCode) Bytes=$($res.RawContentLength)"}catch{"URL=$url ProbeFailed"}
+          $stage=Join-Path $root 'binding-20261228-020005'
+          foreach($p in @((Join-Path $stage 'Invoke-Release.ps1'),(Join-Path $stage 'Invoke-Upgrade.ps1'),'C:\Apps\hurecomv2rest\profilev2rest.war')){
+            try{"$p SHA256=$((Get-FileHash -LiteralPath $p).Hash)"}catch{"Unreadable: $p"}
           }
-          Get-ChildItem -LiteralPath $root -Directory -Filter 'rest-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3 FullName,LastWriteTime | Format-List
-          $cli=@(Get-ChildItem 'C:\Program Files\RabbitMQ Server\rabbitmq_server-*\sbin\rabbitmqctl.bat' -File)
-          if($cli.Count -eq 1){
-            $q=& $cli[0].FullName -q list_queues -p / name consumers messages --formatter json 2>$null
-            if(!$LASTEXITCODE){($q -join ' ' | ConvertFrom-Json) | Where-Object name -like 'mp.career.pdf.*' | Select-Object name,consumers,messages | Format-Table -AutoSize}else{'RabbitMQ inventory unavailable to runner'}
+          $old=Get-Content -LiteralPath 'C:\Apps\makeprofiles-production-backups\makeprofiles-5da7f634ccb449b7ba6e2a8e7a5e6567\backup-manifest.json' -Raw | ConvertFrom-Json
+          "PreviousWarHash=$($old.war.sha256)"
+          foreach($p in @((Join-Path $stage 'Invoke-Release.ps1'),(Join-Path $stage 'Invoke-Upgrade.ps1'))){
+            "RootFixBackupExists=$([bool](Test-Path -LiteralPath "$p.before-root-fix")); File=$p"
           }
-          'No migrations or deployments executed by this probe.'
+          try{
+            $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
+            $names=@($cfg.AppEnvironmentExtra | ForEach-Object {($_ -split '=',2)[0]})
+            "PdfStoreConfigured=$($names -contains 'MAKEPROFILES_PDF_STORE'); WorkerEnabledConfigured=$($names -contains 'MAKEPROFILES_PDF_WORKER_ENABLED')"
+          }catch{'Service settings unreadable to runner'}
+          Get-ChildItem -LiteralPath $root -Directory -Filter 'rest-*' | Select-Object -ExpandProperty FullName
+          try{$r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8081/templates/get-all' -MaximumRedirection 0 -TimeoutSec 20; "CatalogHTTP=$($r.StatusCode)"}catch{'Catalog probe failed'}

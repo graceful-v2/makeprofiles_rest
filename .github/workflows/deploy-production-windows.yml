@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles startup evidence
+name: Inspect MakeProfiles startup exception types
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,23 +9,16 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect startup evidence without log contents
+      - name: Extract non-sensitive exception types
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
-          try{
-            $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
-            foreach($field in 'AppStdout','AppStderr'){
-              $p=$cfg.$field
-              if(!$p){ "$field not configured"; continue }
-              try{
-                $lines=@(Get-Content -LiteralPath $p -Tail 1500 -ErrorAction Stop)
-                "$field readable, lines=$($lines.Count)"
-                foreach($pattern in @('APPLICATION FAILED TO START','OutOfMemoryError','BindException','AccessDeniedException','SQLException','SQLSyntaxErrorException','Unknown column','doesn.t exist','AmqpConnectException','BeanCreationException','Started Profilev2restApplication')){
-                  "$field signal=$pattern count=$(@($lines | Where-Object {$_ -match $pattern}).Count)"
-                }
-              }catch{"$field unreadable"}
-            }
-          }catch{'Service configuration unreadable'}
-          Get-Service MakeProfilesProd,HurecomProd | Select-Object Name,Status | Format-Table -AutoSize
+          $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
+          $lines=@(Get-Content -LiteralPath $cfg.AppStdout -Tail 3000)
+          foreach($line in $lines){
+            if($line -notmatch '(?i)Caused by:|APPLICATION FAILED|Exception in thread|ERROR.*(?:Application|SpringApplication)'){continue}
+            $stamp=[regex]::Match($line,'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}').Value
+            $types=@([regex]::Matches($line,'\b(?:[A-Za-z_][A-Za-z_0-9]*\.)+[A-Za-z_][A-Za-z_0-9]*(?:Exception|Error)\b') | ForEach-Object Value | Select-Object -Unique)
+            if($types.Count){ "Time=$stamp Types=$($types -join ',')" }
+          }

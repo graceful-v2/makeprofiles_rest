@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles rollback evidence
+name: Inspect MakeProfiles startup evidence
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,28 +9,23 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect rollback and health evidence
+      - name: Inspect startup evidence without log contents
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
-          $root='C:\Program Files\MP-4f0d105'
-          $live='C:\Apps\hurecomv2rest\profilev2rest.war'
-          "LiveHash=$((Get-FileHash -LiteralPath $live).Hash)"
-          Get-Service -Name MakeProfilesProd,HurecomProd | Select-Object Name,Status | Format-Table -AutoSize
-          $dirs=@(Get-ChildItem -LiteralPath $root -Directory -Filter 'rest-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 5)
-          "RollbackDirectoriesFound=$($dirs.Count)"
-          foreach($dir in $dirs){
-            $p=Join-Path $dir.FullName 'previous.war'
-            if(Test-Path -LiteralPath $p -PathType Leaf){"RollbackPath=$p Hash=$((Get-FileHash -LiteralPath $p).Hash)"}
-          }
-          try{
-            $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8081/templates/get-all' -MaximumRedirection 0 -TimeoutSec 20
-            $items=@($r.Content | ConvertFrom-Json)
-            "CatalogHTTP=$($r.StatusCode) Count=$($items.Count) MissingId=$(@($items | Where-Object {!$_.id}).Count) MissingHeader=$(@($items | Where-Object {[string]::IsNullOrWhiteSpace($_.templateHeaderName)}).Count)"
-          }catch{'Catalog probe failed'}
           try{
             $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
-            $names=@($cfg.AppEnvironmentExtra | ForEach-Object {($_ -split '=',2)[0]})
-            "PdfStoreConfigured=$($names -contains 'MAKEPROFILES_PDF_STORE'); WorkerEnabledConfigured=$($names -contains 'MAKEPROFILES_PDF_WORKER_ENABLED')"
+            foreach($field in 'AppStdout','AppStderr'){
+              $p=$cfg.$field
+              if(!$p){ "$field not configured"; continue }
+              try{
+                $lines=@(Get-Content -LiteralPath $p -Tail 1500 -ErrorAction Stop)
+                "$field readable, lines=$($lines.Count)"
+                foreach($pattern in @('APPLICATION FAILED TO START','OutOfMemoryError','BindException','AccessDeniedException','SQLException','SQLSyntaxErrorException','Unknown column','doesn.t exist','AmqpConnectException','BeanCreationException','Started Profilev2restApplication')){
+                  "$field signal=$pattern count=$(@($lines | Where-Object {$_ -match $pattern}).Count)"
+                }
+              }catch{"$field unreadable"}
+            }
           }catch{'Service configuration unreadable'}
+          Get-Service MakeProfilesProd,HurecomProd | Select-Object Name,Status | Format-Table -AutoSize

@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles startup exception types
+name: Inspect MakeProfiles root cause frames
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,16 +9,22 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Extract non-sensitive exception types
+      - name: Classify startup exception safely
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
           $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
-          $lines=@(Get-Content -LiteralPath $cfg.AppStdout -Tail 3000)
-          foreach($line in $lines){
-            if($line -notmatch '(?i)Caused by:|APPLICATION FAILED|Exception in thread|ERROR.*(?:Application|SpringApplication)'){continue}
-            $stamp=[regex]::Match($line,'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}').Value
-            $types=@([regex]::Matches($line,'\b(?:[A-Za-z_][A-Za-z_0-9]*\.)+[A-Za-z_][A-Za-z_0-9]*(?:Exception|Error)\b') | ForEach-Object Value | Select-Object -Unique)
-            if($types.Count){ "Time=$stamp Types=$($types -join ',')" }
+          $lines=@(Get-Content -LiteralPath $cfg.AppStdout -Tail 6000)
+          $indices=@(for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match 'Caused by: java\.lang\.IllegalArgumentException'){ $i }})
+          if(!$indices.Count){'No matching root cause in inspected tail.'}
+          else{
+            $i=$indices[-1]; $line=$lines[$i]
+            foreach($category in 'Could not resolve placeholder','Illegal character','Invalid character','Invalid port','URI is not absolute','Invalid scheme','Invalid URI','must not be','must contain','must be at least','not a valid','not supported'){
+              if($line -match [regex]::Escape($category)){"Category=$category"}
+            }
+            for($j=$i+1;$j -lt [Math]::Min($i+18,$lines.Count);$j++){
+              $frame=[regex]::Match($lines[$j],'\bat\s+([A-Za-z0-9_.$]+)\(')
+              if($frame.Success){"Frame=$($frame.Groups[1].Value)"}
+            }
           }

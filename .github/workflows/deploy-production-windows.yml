@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles staged release binding
+name: Inspect MakeProfiles deployed REST
 on:
   workflow_dispatch:
 permissions:
@@ -10,18 +10,23 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Verify staged artifacts read-only
+      - name: Verify deployment read-only
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Wrong host' }
-          $base='C:\Program Files\MP-4f0d105\binding-20261228-020005'
-          $manifest='C:\Apps\makeprofiles-production-backups\makeprofiles-4f0d105-20261228-020005-manifest.json'
-          foreach ($p in @($manifest,(Join-Path $base 'Invoke-Release.ps1'),(Join-Path $base 'Invoke-Upgrade.ps1'))) {
-            try { Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop | Select-Object Path,Hash | Format-List }
-            catch { "Not readable: $p"; throw }
+          if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
+          $war='C:\Apps\hurecomv2rest\profilev2rest.war'
+          $root='C:\Program Files\MP-4f0d105'
+          $hash=(Get-FileHash -LiteralPath $war -Algorithm SHA256).Hash
+          "LiveWarSHA256=$hash; MatchesTarget=$($hash -eq 'E67C69FB728129FBBA866A74A931765D5196F790D9BF6FA57C362B216F2690FF')"
+          Get-CimInstance Win32_Service | Where-Object Name -in @('MakeProfilesProd','HurecomProd') | Select-Object Name,State,ProcessId | Format-List
+          foreach($url in @('http://127.0.0.1:8081/actuator/health','http://127.0.0.1:8081/templates/get-all')){
+            try{$res=Invoke-WebRequest -UseBasicParsing -Uri $url -MaximumRedirection 0 -TimeoutSec 20; "URL=$url Status=$($res.StatusCode) Bytes=$($res.RawContentLength)"}catch{"URL=$url ProbeFailed"}
           }
-          $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-          $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($m.mysql.completedAt)).TotalHours
-          "AgeHours=$age; MaxHours=$($m.mysql.maximumAgeHours); Release=$($m.mysqlRestoreException.releaseCommit); LocalOnlyApproved=$($m.mysqlRestoreException.localOnlyApproved); RemoteUpload=$($m.mysqlRestoreException.remoteUploadStatus); RestoreVerified=$($m.restoreVerified)"
-          if ($age -lt 0 -or $age -gt 24 -or $m.mysql.maximumAgeHours -ne 24 -or $m.mysqlRestoreException.releaseCommit -ne '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -or !$m.mysqlRestoreException.localOnlyApproved) { throw 'Binding or freshness invalid' }
+          Get-ChildItem -LiteralPath $root -Directory -Filter 'rest-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3 FullName,LastWriteTime | Format-List
+          $cli=@(Get-ChildItem 'C:\Program Files\RabbitMQ Server\rabbitmq_server-*\sbin\rabbitmqctl.bat' -File)
+          if($cli.Count -eq 1){
+            $q=& $cli[0].FullName -q list_queues -p / name consumers messages --formatter json 2>$null
+            if(!$LASTEXITCODE){($q -join ' ' | ConvertFrom-Json) | Where-Object name -like 'mp.career.pdf.*' | Select-Object name,consumers,messages | Format-Table -AutoSize}else{'RabbitMQ inventory unavailable to runner'}
+          }
+          'No migrations or deployments executed by this probe.'

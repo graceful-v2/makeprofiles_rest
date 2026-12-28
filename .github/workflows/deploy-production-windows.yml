@@ -1,4 +1,4 @@
-name: Check MakeProfiles required configuration presence
+name: Check MakeProfiles rollback configuration availability
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,15 +9,23 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Check configuration presence without revealing values
+      - name: Check packaged configuration presence only
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
-          $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
-          $entries=@($cfg.AppEnvironment)+@($cfg.AppEnvironmentExtra)
-          foreach($name in 'MAKEPROFILES_JWT_KEY','MAKEPROFILES_GOOGLE_CLIENT_ID','MAKEPROFILES_GOOGLE_CLIENT_SECRET','JWT_SECRET','JWT_SECRET_KEY','JWT_KEY'){
-            $inService=[bool](@($entries | Where-Object {$_ -and $_.StartsWith("$name=") -and $_.Length -gt $name.Length+1}).Count)
-            $machine=![string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Machine'))
-            "$name ServiceConfigured=$inService MachineConfigured=$machine"
-          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z=[IO.Compression.ZipFile]::OpenRead('C:\Program Files\MP-4f0d105\rest-20261228192024-8f165956099741d198fd69d0c2e6eeda\previous.war')
+          try{
+            $entry=$z.GetEntry('WEB-INF/classes/application.properties')
+            if($entry){
+              $reader=[IO.StreamReader]::new($entry.Open())
+              try{$text=$reader.ReadToEnd()}finally{$reader.Dispose()}
+              foreach($key in 'spring.security.oauth2.client.registration.google.client-id','spring.security.oauth2.client.registration.google.client-secret','makeprofiles.jwt-key','jwt.secret'){
+                $m=[regex]::Match($text,('(?m)^\s*'+[regex]::Escape($key)+'\s*=\s*(.+)$'))
+                $literal=$m.Success -and ![string]::IsNullOrWhiteSpace($m.Groups[1].Value) -and !$m.Groups[1].Value.Trim().StartsWith('$'+'{')
+                "$key Present=$($m.Success) LiteralConfigured=$literal"
+              }
+            }else{'No packaged application.properties'}
+            "LegacyJwtClassPresent=$([bool]$z.GetEntry('WEB-INF/classes/com/make_profile/security/JwtUtil.class'))"
+          }finally{$z.Dispose()}

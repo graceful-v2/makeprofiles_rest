@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles release state
+name: Inspect MakeProfiles rollback evidence
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,25 +9,28 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect staged and live state
+      - name: Inspect rollback and health evidence
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
           $root='C:\Program Files\MP-4f0d105'
-          $stage=Join-Path $root 'binding-20261228-020005'
-          foreach($p in @((Join-Path $stage 'Invoke-Release.ps1'),(Join-Path $stage 'Invoke-Upgrade.ps1'),'C:\Apps\hurecomv2rest\profilev2rest.war')){
-            try{"$p SHA256=$((Get-FileHash -LiteralPath $p).Hash)"}catch{"Unreadable: $p"}
+          $live='C:\Apps\hurecomv2rest\profilev2rest.war'
+          "LiveHash=$((Get-FileHash -LiteralPath $live).Hash)"
+          Get-Service -Name MakeProfilesProd,HurecomProd | Select-Object Name,Status | Format-Table -AutoSize
+          $dirs=@(Get-ChildItem -LiteralPath $root -Directory -Filter 'rest-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 5)
+          "RollbackDirectoriesFound=$($dirs.Count)"
+          foreach($dir in $dirs){
+            $p=Join-Path $dir.FullName 'previous.war'
+            if(Test-Path -LiteralPath $p -PathType Leaf){"RollbackPath=$p Hash=$((Get-FileHash -LiteralPath $p).Hash)"}
           }
-          $old=Get-Content -LiteralPath 'C:\Apps\makeprofiles-production-backups\makeprofiles-5da7f634ccb449b7ba6e2a8e7a5e6567\backup-manifest.json' -Raw | ConvertFrom-Json
-          "PreviousWarHash=$($old.war.sha256)"
-          foreach($p in @((Join-Path $stage 'Invoke-Release.ps1'),(Join-Path $stage 'Invoke-Upgrade.ps1'))){
-            "RootFixBackupExists=$([bool](Test-Path -LiteralPath "$p.before-root-fix")); File=$p"
-          }
+          try{
+            $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8081/templates/get-all' -MaximumRedirection 0 -TimeoutSec 20
+            $items=@($r.Content | ConvertFrom-Json)
+            "CatalogHTTP=$($r.StatusCode) Count=$($items.Count) MissingId=$(@($items | Where-Object {!$_.id}).Count) MissingHeader=$(@($items | Where-Object {[string]::IsNullOrWhiteSpace($_.templateHeaderName)}).Count)"
+          }catch{'Catalog probe failed'}
           try{
             $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
             $names=@($cfg.AppEnvironmentExtra | ForEach-Object {($_ -split '=',2)[0]})
             "PdfStoreConfigured=$($names -contains 'MAKEPROFILES_PDF_STORE'); WorkerEnabledConfigured=$($names -contains 'MAKEPROFILES_PDF_WORKER_ENABLED')"
-          }catch{'Service settings unreadable to runner'}
-          Get-ChildItem -LiteralPath $root -Directory -Filter 'rest-*' | Select-Object -ExpandProperty FullName
-          try{$r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8081/templates/get-all' -MaximumRedirection 0 -TimeoutSec 20; "CatalogHTTP=$($r.StatusCode)"}catch{'Catalog probe failed'}
+          }catch{'Service configuration unreadable'}

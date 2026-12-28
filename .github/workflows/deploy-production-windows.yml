@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles root cause frames
+name: Identify missing MakeProfiles property
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,22 +9,12 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Classify startup exception safely
+      - name: Identify unresolved property names only
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
           $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
           $lines=@(Get-Content -LiteralPath $cfg.AppStdout -Tail 6000)
-          $indices=@(for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match 'Caused by: java\.lang\.IllegalArgumentException'){ $i }})
-          if(!$indices.Count){'No matching root cause in inspected tail.'}
-          else{
-            $i=$indices[-1]; $line=$lines[$i]
-            foreach($category in 'Could not resolve placeholder','Illegal character','Invalid character','Invalid port','URI is not absolute','Invalid scheme','Invalid URI','must not be','must contain','must be at least','not a valid','not supported'){
-              if($line -match [regex]::Escape($category)){"Category=$category"}
-            }
-            for($j=$i+1;$j -lt [Math]::Min($i+18,$lines.Count);$j++){
-              $frame=[regex]::Match($lines[$j],'\bat\s+([A-Za-z0-9_.$]+)\(')
-              if($frame.Success){"Frame=$($frame.Groups[1].Value)"}
-            }
-          }
+          $keys=@(foreach($line in $lines){$m=[regex]::Match($line,"Could not resolve placeholder '([A-Za-z_][A-Za-z0-9_.-]{1,100})'");if($m.Success){$m.Groups[1].Value}})
+          $keys | Sort-Object -Unique | ForEach-Object {"MissingPropertyName=$_"}

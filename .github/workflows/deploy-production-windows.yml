@@ -1,44 +1,27 @@
-name: Inspect MakeProfiles production readiness
+name: Inspect MakeProfiles staged release binding
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  readiness:
+  inspect:
     if: github.ref == 'refs/heads/ops/verify-makeprofiles-production-readiness'
     runs-on: [self-hosted, Windows, X64, makeprofiles-production]
     environment: makeprofiles-production
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4
-          persist-credentials: false
-      - name: Inspect production readiness
+      - name: Verify staged artifacts read-only
         shell: powershell
-        env:
-          MP_BACKUP_MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
-          MP_REST_SERVICE: ${{ vars.MP_REST_SERVICE }}
-          MP_REST_WAR: ${{ vars.MP_REST_WAR }}
-          MP_REST_HEALTH_URL: ${{ vars.MP_REST_HEALTH_URL }}
-          MP_BACKUP_ROOT: ${{ vars.MP_BACKUP_ROOT }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected runner host.' }
-          "VMI3272481 runner identity: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
-          $sessions=@(& "$env:SystemRoot\System32\quser.exe" 2>$null)
-          if ($LASTEXITCODE -eq 0) { "Active RDP session present: $([bool]($sessions -match 'rdp-tcp#\d+\s+\d+\s+Active\b'))" }
-          foreach ($log in 'C:\HurecomBackups\backup.log','C:\HurecomBackups\backup.txt') {
-              try { $lines=@(Get-Content -LiteralPath $log -ErrorAction Stop) } catch { continue }
-              "Readable backup log: $log"
-              for ($i=0;$i -lt $lines.Count;$i++) {
-                  $line=$lines[$i]
-                  if ($line -notmatch '2026-12-28|28-12-2026|12/28/2026|28/12/2026') {continue}
-                  $stamp=[regex]::Match($line,'(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})[ T]+\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:\d{2})?').Value
-                  $archive=[regex]::Match($line,'HURECOM_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.7z').Value
-                  $terms=@([regex]::Matches($line,'(?i)\b(?:backup|archive|compression|compressed|sql|created|success|successfully|completed|finished|failed|error|uploaded|upload|deleted|started)\b') | ForEach-Object Value)
-                  "Log line $($i+1) timestamp=$stamp archive=$archive terms=$($terms -join ',')"
-              }
-              exit 0
+          $ErrorActionPreference='Stop'
+          if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Wrong host' }
+          $base='C:\Program Files\MP-4f0d105\binding-20261228-020005'
+          $manifest='C:\Apps\makeprofiles-production-backups\makeprofiles-4f0d105-20261228-020005-manifest.json'
+          foreach ($p in @($manifest,(Join-Path $base 'Invoke-Release.ps1'),(Join-Path $base 'Invoke-Upgrade.ps1'))) {
+            try { Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop | Select-Object Path,Hash | Format-List }
+            catch { "Not readable: $p"; throw }
           }
-          'Backup log is unavailable to this runner.'
+          $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+          $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($m.mysql.completedAt)).TotalHours
+          "AgeHours=$age; MaxHours=$($m.mysql.maximumAgeHours); Release=$($m.mysqlRestoreException.releaseCommit); LocalOnlyApproved=$($m.mysqlRestoreException.localOnlyApproved); RemoteUpload=$($m.mysqlRestoreException.remoteUploadStatus); RestoreVerified=$($m.restoreVerified)"
+          if ($age -lt 0 -or $age -gt 24 -or $m.mysql.maximumAgeHours -ne 24 -or $m.mysqlRestoreException.releaseCommit -ne '4f0d1057b0c24b697ec9fee3567bbbfbcc0f59b4' -or !$m.mysqlRestoreException.localOnlyApproved) { throw 'Binding or freshness invalid' }

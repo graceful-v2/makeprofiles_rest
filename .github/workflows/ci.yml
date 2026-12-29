@@ -27,3 +27,6 @@ jobs:
       - working-directory: workers/career-pdf
         run: npm test
 
+      - name: Test release approval guards
+        shell: pwsh
+        run: ./scripts/Test-MakeProfilesReleaseGuards.ps1

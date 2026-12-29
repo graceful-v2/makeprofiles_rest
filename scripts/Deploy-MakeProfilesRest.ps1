@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string] $Artifact,
-    [switch] $ApprovedMySqlRestoreException
+    [switch] $ApprovedMySqlRestoreException,
+    [switch] $ApprovedNoMySqlBackup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,7 +49,15 @@ foreach ($path in @($live, (Resolve-Path -LiteralPath $Artifact).Path)) {
     }
 }
 $manifest = Get-Content -LiteralPath $env:MP_BACKUP_MANIFEST -Raw | ConvertFrom-Json
-foreach ($kind in @('mysql','pdf')) {
+$backupKinds = @('mysql','pdf')
+if ($ApprovedNoMySqlBackup) {
+    Assert-MySqlBackupSkipApproval -EventName $env:GITHUB_EVENT_NAME -Ref $env:GITHUB_REF `
+        -ReleaseCommit $env:GITHUB_SHA -ApprovedCommit $env:MP_APPROVED_REST_SHA `
+        -ApprovedRestoreException:$ApprovedMySqlRestoreException
+    $backupKinds = @('pdf')
+    Write-Warning "Operator approved deployment of $env:GITHUB_SHA without MySQL backup verification. Database rollback is unavailable."
+}
+foreach ($kind in $backupKinds) {
     $entry = $manifest.$kind
     if (-not $entry.path -or -not $entry.sha256 -or -not (Test-Path -LiteralPath $entry.path -PathType Leaf)) {
         throw "Missing $kind backup archive."
@@ -57,8 +66,10 @@ foreach ($kind in @('mysql','pdf')) {
         throw "$kind backup hash mismatch."
     }
 }
-Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit $env:GITHUB_SHA `
-    -ApprovedException:$ApprovedMySqlRestoreException
+if (-not $ApprovedNoMySqlBackup) {
+    Assert-MySqlRestoreEvidence -Manifest $manifest -ReleaseCommit $env:GITHUB_SHA `
+        -ApprovedException:$ApprovedMySqlRestoreException
+}
 $backupDir = Join-Path $env:MP_BACKUP_ROOT ('rest-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $backupDir | Out-Null
 $backup = Join-Path $backupDir 'previous.war'

@@ -275,6 +275,16 @@ public class ResumeWorkspace {
         return pdf;
     }
 
+    byte[] downloadDocx(long user, String job) throws IOException {
+        var row = status(user, job);
+        if (!"COMPLETED".equals(row.get("state")) || row.get("purchased_at") == null)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Purchase this version to download it.");
+        String snapshot = db.queryForObject("SELECT snapshot FROM mp_resume_version WHERE id=?", String.class, row.get("version_id"));
+        byte[] bytes = ResumeDocx.render(json.readTree(snapshot));
+        db.update("INSERT INTO mp_resume_download(version_id) VALUES(?)", row.get("version_id"));
+        return bytes;
+    }
+
     byte[] printPreview(long user, String job) throws IOException {
         var row = status(user, job);
         if (!"COMPLETED".equals(row.get("state"))) {

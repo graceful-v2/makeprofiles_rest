@@ -1,4 +1,4 @@
-name: Inspect scoped service access
+name: Inspect protected release evidence
 on:
   workflow_dispatch:
 permissions:
@@ -12,14 +12,10 @@ jobs:
       - shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          "RunnerIdentity=$([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
-          Get-CimInstance Win32_Service | Where-Object Name -Match '^(MakeProfilesProd|Hurecom.*)$' | ForEach-Object {
-            $key="HKLM:\SYSTEM\CurrentControlSet\Services\$($_.Name)\Parameters"
-            try {
-              $null=Get-ItemProperty -LiteralPath $key -ErrorAction Stop
-              "Service=$($_.Name) ParametersReadable=True"
-            } catch {
-              "Service=$($_.Name) ParametersReadable=False"
-            }
-          }
+          $path='C:\Program Files\MakeProfiles-ReleaseEvidence\hurecom-separation.json'
+          if (!(Test-Path -LiteralPath $path)) { 'EvidencePresent=False'; exit 0 }
+          $record=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          "EvidencePresent=True"
+          "ReleaseMatches=$($record.releaseCommit -eq '5e03c6dc5feba4a9694ea3ef0a0355262aee7cd1')"
+          "AgeMinutes=$([math]::Round(([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse($record.createdUtc)).TotalMinutes,1))"
 

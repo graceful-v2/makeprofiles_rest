@@ -1,5 +1,6 @@
-name: Inspect available MakeProfiles release manifests
-on: workflow_dispatch
+name: Inspect MakeProfiles production readiness
+on:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -9,18 +10,42 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect existing release evidence only
+      - name: Inspect service, listener, artifacts and redacted startup diagnostics
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
-          $root='C:\Apps\makeprofiles-production-backups'
-          $files=@(Get-ChildItem -LiteralPath $root -File -Filter '*manifest*.json' | Sort-Object LastWriteTime -Descending | Select-Object -First 5)
-          foreach($f in $files){
-            try{
-              $m=Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
-              $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($m.mysql.completedAt)).TotalHours
-              "Manifest=$($f.FullName); ManifestSHA256=$((Get-FileHash -LiteralPath $f.FullName).Hash); Completed=$($m.mysql.completedAt); AgeHours=$age; SQLSHA256=$($m.mysql.sha256); ArchiveSHA256=$($m.mysql.archiveSha256); Release=$($m.mysqlRestoreException.releaseCommit); LocalOnlyApproved=$($m.mysqlRestoreException.localOnlyApproved); RemoteUpload=$($m.mysqlRestoreException.remoteUploadStatus)"
-            }catch{"Unreadable or invalid manifest: $($f.FullName)"}
+          if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
+          $s=Get-CimInstance Win32_Service -Filter "Name='MakeProfilesProd'"
+          $s | Select-Object Name,State,ProcessId,StartName | Format-List
+          Get-CimInstance Win32_Process -Filter "ParentProcessId=$($s.ProcessId)" | Select-Object Name,ProcessId,ParentProcessId | Format-Table
+          $listeners=@(Get-NetTCPConnection -State Listen -LocalPort 8081 -ErrorAction SilentlyContinue)
+          "Port8081ListenerCount=$($listeners.Count)"
+          $listeners | Select-Object LocalPort,OwningProcess | Format-Table
+          foreach($path in @('C:\Apps\hurecomv2rest\profilev2rest.war','C:\Program Files\MP-4f0d105\rest-20261228192024-8f165956099741d198fd69d0c2e6eeda\previous.war')) {
+            if(Test-Path -LiteralPath $path -PathType Leaf) { "Artifact=$path SHA256=$((Get-FileHash -LiteralPath $path).Hash)" }
           }
-          if(!$files.Count){'No release manifests found.'}
+          foreach($log in @('C:\Apps\hurecomv2rest\logs\makeprofiles-stdout.log','C:\Apps\hurecomv2rest\logs\makeprofiles-stderr.log')) {
+            try {
+              $item=Get-Item -LiteralPath $log -ErrorAction Stop
+              $lines=@(Get-Content -LiteralPath $log -Tail 400 -ErrorAction Stop)
+              "Log=$log LastWrite=$($item.LastWriteTime.ToString('o')) LinesInspected=$($lines.Count)"
+              $patterns=@('APPLICATION FAILED TO START','UnsupportedClassVersionError','Unable to access jarfile','ClassNotFoundException','NoClassDefFoundError','BeanCreationException','UnsatisfiedDependencyException','IllegalArgumentException','IllegalStateException','BindException','Address already in use','AccessDeniedException','Access denied','Communications link failure','Connection refused','UnknownHostException','FlywayException','LiquibaseException','JWT','jwt-key','InvalidKeyException','DecodingException','NoSuchFileException','FileNotFoundException','OutOfMemoryError','OAuth2','Could not resolve placeholder','Started .*Application')
+              foreach($pattern in $patterns) {
+                $matchesFound=@(for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match $pattern){$i+1}})
+                if($matchesFound.Count){"Category=$pattern Count=$($matchesFound.Count) LastTailLine=$($matchesFound[-1])"}
+              }
+            } catch { 'Log unavailable to runner' }
+          }
+          $nginxRoot='C:\nginx-1.29.8\conf'
+          if(Test-Path -LiteralPath $nginxRoot) {
+            foreach($f in Get-ChildItem -LiteralPath $nginxRoot -Filter '*.conf' -File -Recurse -ErrorAction SilentlyContinue) {
+              try {
+                $lines=@(Get-Content -LiteralPath $f.FullName -ErrorAction Stop)
+                for($i=0;$i -lt $lines.Count;$i++) {
+                  if($lines[$i] -match '^\s*proxy_pass\s+https?://(?:127\.0\.0\.1|localhost):(?<port>\d+)') {
+                    "NginxConfig=$($f.FullName) Line=$($i+1) UpstreamPort=$($Matches.port)"
+                  }
+                }
+              } catch {}
+            }
+          }

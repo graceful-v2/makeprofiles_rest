@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles production readiness
+name: Inspect MakeProfiles UI build process
 on:
   workflow_dispatch:
 permissions:
@@ -10,109 +10,15 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect service, listener, artifacts and redacted startup diagnostics
+      - name: Inspect build process types only
         shell: powershell
         run: |
-          $ErrorActionPreference='Stop'
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $s=Get-CimInstance Win32_Service -Filter "Name='MakeProfilesProd'"
-          $s | Select-Object Name,State,ProcessId,StartName | Format-List
-          Get-CimInstance Win32_Process -Filter "ParentProcessId=$($s.ProcessId)" | Select-Object Name,ProcessId,ParentProcessId | Format-Table
-          $listeners=@(Get-NetTCPConnection -State Listen -LocalPort 8081 -ErrorAction SilentlyContinue)
-          "Port8081ListenerCount=$($listeners.Count)"
-          $listeners | Select-Object LocalPort,OwningProcess | Format-Table
-          foreach($path in @('C:\Apps\hurecomv2rest\profilev2rest.war','C:\Program Files\MP-4f0d105\rest-20261228192024-8f165956099741d198fd69d0c2e6eeda\previous.war')) {
-            if(Test-Path -LiteralPath $path -PathType Leaf) { "Artifact=$path SHA256=$((Get-FileHash -LiteralPath $path).Hash)" }
-          }
-          $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters')
-          if($key) {
-            try {
-              $entries=@($key.GetValue('AppEnvironment',$null))+@($key.GetValue('AppEnvironmentExtra',$null))
-              foreach($name in @('MAKEPROFILES_DB_URL','MAKEPROFILES_DB_USER','MAKEPROFILES_DB_PASSWORD','SPRING_DATASOURCE_URL','SPRING_DATASOURCE_USERNAME','SPRING_DATASOURCE_PASSWORD','SPRING_CONFIG_ADDITIONAL_LOCATION')) {
-                $present=[bool]($entries -match ('^'+[regex]::Escape($name)+'='))
-                $machine=[bool][Environment]::GetEnvironmentVariable($name,'Machine')
-                "ConfigName=$name ServicePresent=$present MachinePresent=$machine"
-              }
-            } finally {$key.Dispose();$entries=$null}
-          }
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $oldWar='C:\Program Files\MP-4f0d105\rest-20261228192024-8f165956099741d198fd69d0c2e6eeda\previous.war'
-          $zip=[IO.Compression.ZipFile]::OpenRead($oldWar)
-          try {
-            $entry=$zip.GetEntry('WEB-INF/classes/application.properties')
-            if($entry) {
-              $reader=[IO.StreamReader]::new($entry.Open())
-              try {$properties=$reader.ReadToEnd()} finally {$reader.Dispose()}
-              foreach($property in @('spring.datasource.url','spring.datasource.username','spring.datasource.password')) {
-                $m=[regex]::Match($properties,'(?m)^\s*'+[regex]::Escape($property)+'\s*[=:]\s*([^\r\n]+)')
-                "OldProperty=$property Present=$($m.Success) Placeholder=$($m.Value.Contains('${'))"
-              }
-              $properties=$null
-            }
-          } finally {$zip.Dispose()}
-          foreach($log in @('C:\Apps\hurecomv2rest\logs\makeprofiles-stdout.log','C:\Apps\hurecomv2rest\logs\makeprofiles-stderr.log')) {
-            try {
-              $item=Get-Item -LiteralPath $log -ErrorAction Stop
-              $lines=@(Get-Content -LiteralPath $log -Tail 400 -ErrorAction Stop)
-              "Log=$log LastWrite=$($item.LastWriteTime.ToString('o')) LinesInspected=$($lines.Count)"
-              $patterns=@('APPLICATION FAILED TO START','UnsupportedClassVersionError','Unable to access jarfile','ClassNotFoundException','NoClassDefFoundError','BeanCreationException','UnsatisfiedDependencyException','IllegalArgumentException','IllegalStateException','BindException','Address already in use','AccessDeniedException','Access denied','Communications link failure','Connection refused','UnknownHostException','FlywayException','LiquibaseException','JWT','jwt-key','InvalidKeyException','DecodingException','NoSuchFileException','FileNotFoundException','OutOfMemoryError','OAuth2','Could not resolve placeholder','Started .*Application')
-              foreach($pattern in $patterns) {
-                $matchesFound=@(for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match $pattern){$i+1}})
-                if($matchesFound.Count){"Category=$pattern Count=$($matchesFound.Count) LastTailLine=$($matchesFound[-1])"}
-              }
-              $start=-1
-              for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match 'APPLICATION FAILED TO START|Application run failed'){$start=$i}}
-              if($start -ge 0) {
-                "LatestFailureStartLine=$($start+1)"
-                for($i=$start;$i -lt $lines.Count;$i++) {
-                  if($lines[$i] -match 'Caused by:\s*([a-zA-Z0-9_.$]+(?:Exception|Error))') { "CauseType=$($Matches[1])" }
-                  if($lines[$i] -match '(?i)jwtutil') { 'FailureReference=JwtUtil' }
-                  if($lines[$i] -match '(?i)illegal base64 character|input byte array has wrong|last unit does not have enough valid bits') { 'FailureCategory=InvalidBase64' }
-                  if($lines[$i] -match '(?i)weakkeyexception|key byte array is \d+ bits') { 'FailureCategory=WeakSigningKey' }
-                  if($lines[$i] -match '(?i)could not resolve placeholder') { 'FailureCategory=MissingProperty' }
-                  if($lines[$i] -match '(?i)accessdeniedexception|access is denied|access denied') { 'FailureCategory=AccessDenied' }
-                  if($lines[$i] -match '(?i)failed to load.*(config|propert)|configdatalocationnotfoundexception') { 'FailureCategory=ConfigFileUnavailable' }
-                  if($lines[$i] -match '(?i)unable to determine dialect|cannot determine dialect') { 'FailureCategory=JdbcDialectResolution' }
-                  if($lines[$i] -match '(?i)unable to obtain.*jdbc connection|could not open.*connection') { 'FailureCategory=JdbcConnectionUnavailable' }
-                  if($lines[$i] -match '(?i)access denied for user|authentication failed for user') { 'FailureCategory=DatabaseAuthentication' }
-                  if($lines[$i] -match '(?i)jdbc url.*(not specified|not set)|url attribute is not specified|failed to configure a datasource|failed to determine a suitable driver') { 'FailureCategory=DatasourceConfiguration' }
-                  if($lines[$i] -match '(?i)no suitable driver|cannot load driver class') { 'FailureCategory=JdbcDriver' }
-                }
-              }
-            } catch { 'Log unavailable to runner' }
-          }
-          $nginxRoot='C:\nginx-1.29.8\conf'
-          if(Test-Path -LiteralPath $nginxRoot) {
-            foreach($f in Get-ChildItem -LiteralPath $nginxRoot -Filter '*.conf' -File -Recurse -ErrorAction SilentlyContinue) {
-              try {
-                $lines=@(Get-Content -LiteralPath $f.FullName -ErrorAction Stop)
-                for($i=0;$i -lt $lines.Count;$i++) {
-                  if($lines[$i] -match '^\s*proxy_pass\s+https?://(?:127\.0\.0\.1|localhost):(?<port>\d+)') {
-                    "NginxConfig=$($f.FullName) Line=$($i+1) UpstreamPort=$($Matches.port)"
-                  }
-                }
-              } catch {}
-            }
-          }
-          $marker='C:\Program Files\MP-4f0d105\makeprofiles-dec29-manual-rollback.json'
-          "RollbackMarkerVisible=$(Test-Path -LiteralPath $marker -PathType Leaf)"
-          $nginx='C:\nginx-1.29.8\conf\nginx.conf'
-          if(Test-Path -LiteralPath $nginx) {
-            $lines=@(Get-Content -LiteralPath $nginx)
-            $depth=0;$start=-1
-            for($i=0;$i -lt $lines.Count;$i++) {
-              $line=($lines[$i] -split '#',2)[0]
-              if($start -lt 0 -and $line -match '^\s*server\s*\{') {$start=$i;$depth=0}
-              if($start -ge 0) {
-                $depth+=([regex]::Matches($line,'\{')).Count-([regex]::Matches($line,'\}')).Count
-                if($depth -le 0) {
-                  $block=@($lines[$start..$i]) -join [char]10
-                  if($block -match '(?m)^\s*server_name\s+[^;]*\bmakeprofiles\.com\b') {
-                    $ports=@([regex]::Matches($block,'proxy_pass\s+https?://(?:127\.0\.0\.1|localhost):(\d+)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)
-                    "MakeProfilesNginxUpstreamPorts=$($ports -join ',')"
-                  }
-                  $start=-1
-                }
-              }
-            }
+          Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe'" | ForEach-Object {
+            $c=$_.CommandLine
+            if ($c -match 'npm-cli\.js.*\bci\b|npm\.cmd.*\bci\b') { $kind='npm-ci' }
+            elseif ($c -match '@angular[/\\]cli|ng\.js.*build') { $kind='angular-build' }
+            elseif ($c -match 'generate-sitemap') { $kind='sitemap' }
+            else { return }
+            "Kind=$kind PID=$($_.ProcessId) Created=$($_.CreationDate)"
           }

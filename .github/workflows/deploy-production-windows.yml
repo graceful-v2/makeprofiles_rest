@@ -1,26 +1,33 @@
-name: Deploy MakeProfiles REST on Windows
+name: Coordinate MakeProfiles production release
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
     inputs:
       readiness_verified:
-        description: Confirm backup evidence, migration compatibility and production configuration
         type: boolean
         required: true
         default: false
       approved_mysql_restore_exception:
-        description: Use the release-specific operator approval to skip a fresh MySQL restore rehearsal
         type: boolean
         default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: makeprofiles-rest-production
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/master' && inputs.readiness_verified
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.readiness_verified) ||
+       (github.event_name == 'push' && vars.MP_AUTO_RELEASE == 'true' &&
+        vars.MP_APPROVED_REST_SHA == github.sha && vars.MP_APPROVED_UI_SHA != ''))
     runs-on: [self-hosted, Windows, X64, makeprofiles-production]
     environment: makeprofiles-production
+    outputs:
+      already_deployed: ${{ steps.duplicate.outputs.already_deployed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -32,7 +39,20 @@ jobs:
         run: |
           mvn -B clean package -DskipTests=false
           if ($LASTEXITCODE -ne 0) { throw 'Maven failed' }
+      - name: Check previous successful release
+        id: duplicate
+        if: github.event_name == 'push'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/workflows/deploy-production-windows.yml/runs?head_sha=$env:GITHUB_SHA&status=success&per_page=100"
+          $runs = (Invoke-RestMethod -Headers $headers -Uri $uri).workflow_runs
+          $done = @($runs | Where-Object { $_.id -ne [long]$env:GITHUB_RUN_ID -and $_.event -eq 'push' }).Count -gt 0
+          "already_deployed=$($done.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Deploy dedicated REST service
+        if: steps.duplicate.outputs.already_deployed != 'true'
         shell: powershell
         env:
           MP_REST_SERVICE: ${{ vars.MP_REST_SERVICE }}
@@ -40,7 +60,42 @@ jobs:
           MP_BACKUP_ROOT: ${{ vars.MP_BACKUP_ROOT }}
           MP_BACKUP_MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
           MP_REST_HEALTH_URL: ${{ vars.MP_REST_HEALTH_URL }}
-          MP_APPROVED_MYSQL_RESTORE_EXCEPTION: ${{ inputs.approved_mysql_restore_exception }}
+          RESTORE_EXCEPTION: ${{ github.event_name == 'workflow_dispatch' && inputs.approved_mysql_restore_exception || vars.MP_APPROVED_MYSQL_RESTORE_EXCEPTION == 'true' }}
         run: |
-          .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' `
-            -ApprovedMySqlRestoreException:($env:MP_APPROVED_MYSQL_RESTORE_EXCEPTION -eq 'true')
+          .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' -ApprovedMySqlRestoreException:($env:RESTORE_EXCEPTION -eq 'true')
+  ui_release:
+    needs: deploy
+    if: github.event_name == 'push' && needs.deploy.result == 'success' && needs.deploy.outputs.already_deployed != 'true'
+    runs-on: windows-latest
+    environment: makeprofiles-production
+    timeout-minutes: 50
+    steps:
+      - name: Request pinned UI release
+
+        shell: pwsh
+        env:
+          UI_DISPATCH_TOKEN: ${{ secrets.MP_UI_DISPATCH_TOKEN }}
+          UI_SHA: ${{ vars.MP_APPROVED_UI_SHA }}
+          REST_SHA: ${{ github.sha }}
+        run: |
+          if (!$env:UI_DISPATCH_TOKEN -or $env:UI_SHA -notmatch '^[a-f0-9]{40}$') { throw 'Missing UI release configuration' }
+          $headers = @{ Authorization = "Bearer $env:UI_DISPATCH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $body = @{ ref = 'master'; inputs = @{ rest_verified = 'true'; expected_sha = $env:UI_SHA; rest_sha = $env:REST_SHA } } | ConvertTo-Json -Depth 5
+          $listUri = 'https://api.github.com/repos/graceful-v2/makeprofiles_ui/actions/workflows/deploy-production.yml/runs?event=workflow_dispatch&per_page=100'
+          $existing = (Invoke-RestMethod -Headers $headers -Uri $listUri).workflow_runs |
+            Where-Object { $_.display_title -eq "MakeProfiles UI $env:REST_SHA" -and $_.head_sha -eq $env:UI_SHA } | Select-Object -First 1
+          if (!$existing) {
+            Invoke-RestMethod -Method Post -Uri 'https://api.github.com/repos/graceful-v2/makeprofiles_ui/actions/workflows/deploy-production.yml/dispatches' -Headers $headers -Body $body -ContentType 'application/json'
+          } elseif ($existing.status -eq 'completed' -and $existing.conclusion -ne 'success') {
+            throw 'Previous UI attempt failed. Inspect and rerun its failed jobs before retrying coordination.'
+          }
+
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            Start-Sleep -Seconds 15
+            $uri = 'https://api.github.com/repos/graceful-v2/makeprofiles_ui/actions/workflows/deploy-production.yml/runs?event=workflow_dispatch&per_page=100'
+            $runs = (Invoke-RestMethod -Headers $headers -Uri $uri).workflow_runs
+            $run = $runs | Where-Object { $_.display_title -eq "MakeProfiles UI $env:REST_SHA" -and $_.head_sha -eq $env:UI_SHA } | Select-Object -First 1
+          } while ((!$run -or $run.status -ne 'completed') -and (Get-Date) -lt $deadline)
+          if (!$run -or $run.conclusion -ne 'success') { throw 'UI release failed or timed out; inspect UI workflow before retrying.' }
+          Write-Output "UI release completed: $($run.html_url)"

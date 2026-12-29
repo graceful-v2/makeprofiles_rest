@@ -1,0 +1,29 @@
+name: REST CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - run: mvn -B clean package -DskipTests=false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - working-directory: workers/career-pdf
+        run: npm ci
+      - working-directory: workers/career-pdf
+        run: npx playwright install chromium
+      - working-directory: workers/career-pdf
+        run: npm test
+

@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles UI build process
+name: Inspect MakeProfiles npm build status
 on:
   workflow_dispatch:
 permissions:
@@ -10,13 +10,21 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect build process types only
+      - name: Inspect npm status without logging arguments
         shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $ps=@(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe' OR Name='powershell.exe'")
-          foreach($p in $ps) {
-            $c=[string]$p.CommandLine
-            $kind=if($c -match 'npm-cli|npm\.cmd'){'npm'}elseif($c -match 'ng\.js|@angular'){'angular'}elseif($c -match 'generate-sitemap'){'sitemap'}else{'other'}
-            "ProcessType=$($p.Name) Kind=$kind PID=$($p.ProcessId) Parent=$($p.ParentProcessId) Visible=$([bool]$c)"
+          $logs=Join-Path $env:LOCALAPPDATA 'npm-cache\_logs'
+          if(Test-Path -LiteralPath $logs) {
+            Get-ChildItem -LiteralPath $logs -Filter '*debug-0.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object {
+              $tail=Get-Content -LiteralPath $_.FullName -Tail 100
+              $codes=[regex]::Matches(($tail -join [char]10),'\b(ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|EACCES|EPERM|EINTEGRITY|E404|E403|E429|ECONNREFUSED|ERESOLVE)\b') | ForEach-Object {$_.Value} | Select-Object -Unique
+              "NpmLogModified=$($_.LastWriteTimeUtc.ToString('o')) Errors=$($codes -join ',')"
+            }
+          } else { 'NpmLogUnavailable' }
+          $before=@{}
+          Get-Process node -ErrorAction SilentlyContinue | ForEach-Object {$before[$_.Id]=$_.CPU}
+          Start-Sleep -Seconds 8
+          Get-Process node -ErrorAction SilentlyContinue | ForEach-Object {
+            if($before.ContainsKey($_.Id)) { "NodePid=$($_.Id) CpuDelta=$([math]::Round(($_.CPU-$before[$_.Id]),2))" }
           }

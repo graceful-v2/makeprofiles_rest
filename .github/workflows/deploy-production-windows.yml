@@ -4,6 +4,10 @@ on:
     branches: [master]
   workflow_dispatch:
     inputs:
+      coordinate_ui:
+        description: Coordinate the approved UI release after REST
+        type: boolean
+        default: false
       readiness_verified:
         type: boolean
         required: true
@@ -18,12 +22,37 @@ concurrency:
   group: makeprofiles-rest-production
   cancel-in-progress: false
 jobs:
+  gate:
+    runs-on: windows-latest
+    environment: makeprofiles-production
+    outputs:
+      allowed: ${{ steps.check.outputs.allowed }}
+    steps:
+      - name: Check production release approval
+        id: check
+        shell: pwsh
+        env:
+          AUTO: ${{ vars.MP_AUTO_RELEASE }}
+          REST_SHA: ${{ vars.MP_APPROVED_REST_SHA }}
+          UI_SHA: ${{ vars.MP_APPROVED_UI_SHA }}
+          COORDINATE: ${{ inputs.coordinate_ui }}
+          MANUAL_READY: ${{ inputs.readiness_verified }}
+        run: |
+          $allowed = $false
+          if ($env:GITHUB_REF -eq 'refs/heads/master') {
+            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+              $allowed = $env:MANUAL_READY -eq 'true' -and ($env:COORDINATE -ne 'true' -or $env:UI_SHA -match '^[a-f0-9]{40}$')
+            } else {
+              $allowed = $env:AUTO -eq 'true' -and $env:REST_SHA -eq $env:GITHUB_SHA -and $env:UI_SHA -match '^[a-f0-9]{40}$'
+            }
+          }
+          "allowed=$($allowed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if (!$allowed) {
+            'Release skipped. Configure the production environment release variables or dispatch from master with readiness verified.' >> $env:GITHUB_STEP_SUMMARY
+          }
   deploy:
-    if: >-
-      github.ref == 'refs/heads/master' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.readiness_verified) ||
-       (github.event_name == 'push' && vars.MP_AUTO_RELEASE == 'true' &&
-        vars.MP_APPROVED_REST_SHA == github.sha && vars.MP_APPROVED_UI_SHA != ''))
+    needs: gate
+    if: needs.gate.outputs.allowed == 'true'
     runs-on: [self-hosted, Windows, X64, makeprofiles-production]
     environment: makeprofiles-production
     outputs:
@@ -65,7 +94,7 @@ jobs:
           .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' -ApprovedMySqlRestoreException:($env:RESTORE_EXCEPTION -eq 'true')
   ui_release:
     needs: deploy
-    if: github.event_name == 'push' && needs.deploy.result == 'success' && needs.deploy.outputs.already_deployed != 'true'
+    if: (github.event_name == 'push' || inputs.coordinate_ui) && needs.deploy.result == 'success' && needs.deploy.outputs.already_deployed != 'true'
     runs-on: windows-latest
     environment: makeprofiles-production
     timeout-minutes: 50

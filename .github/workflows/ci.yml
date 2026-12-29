@@ -33,3 +33,7 @@ jobs:
       - name: Test protected service separation evidence
         shell: pwsh
         run: ./scripts/Test-MakeProfilesSeparationEvidence.ps1
+
+      - name: Test separation evidence in Windows PowerShell
+        shell: powershell
+        run: ./scripts/Test-MakeProfilesSeparationEvidence.ps1

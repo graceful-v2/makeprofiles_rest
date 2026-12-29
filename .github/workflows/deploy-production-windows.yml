@@ -17,6 +17,7 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class ServiceAccessProbe {
+            public static IntPtr OpenLocalManager() { return OpenSCManager(null, null, 1); }
             [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
             public static extern IntPtr OpenSCManager(string machine, string database, uint access);
             [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -25,7 +26,7 @@ jobs:
             public static extern bool CloseServiceHandle(IntPtr handle);
           }
           '@
-          $manager = [ServiceAccessProbe]::OpenSCManager($null, $null, 1)
+          $manager = [ServiceAccessProbe]::OpenLocalManager()
           if ($manager -eq [IntPtr]::Zero) { throw "OpenSCManager failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
           try {
             foreach ($test in @(@('query-status',4),@('enumerate-dependents',8),@('start',16),@('stop',32),@('combined',60))) {

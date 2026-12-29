@@ -16,7 +16,12 @@ import org.springframework.web.bind.annotation.*;
 public class ResumeWorkspaceController {
     private final ResumeWorkspace resumes;
 
-    public ResumeWorkspaceController(ResumeWorkspace resumes) { this.resumes = resumes; }
+    private final LocalResumeImporter importer;
+
+    public ResumeWorkspaceController(ResumeWorkspace resumes, LocalResumeImporter importer) {
+        this.resumes = resumes;
+        this.importer = importer;
+    }
 
     @GetMapping
     public List<Map<String, Object>> list(Principal user) { return resumes.list(resumes.owner(user.getName())); }
@@ -82,29 +87,18 @@ public class ResumeWorkspaceController {
     public Map<String, Object> analyzePrint(Principal user, @PathVariable String id) throws IOException {
         return resumes.analyzePrint(resumes.owner(user.getName()), id);
     }
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.make_profile.service.openai.ResumeDetailsAiService extractor;
+    @GetMapping("/jobs/{id}/download-docx")
+    public ResponseEntity<byte[]> downloadDocx(Principal user, @PathVariable String id) throws IOException {
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+                .header("Content-Disposition", "attachment; filename=resume.docx")
+                .header("Cache-Control", "no-store")
+                .body(resumes.downloadDocx(resumes.owner(user.getName()), id));
+    }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public com.make_profile.dto.candidates.CandidateDto importResume(Principal user,
-            @RequestParam("resume") org.springframework.web.multipart.MultipartFile file) throws IOException {
+    public Map<String, Object> importResume(Principal user,
+            @RequestParam("resume") org.springframework.web.multipart.MultipartFile file) {
         resumes.owner(user.getName());
-        String name = java.util.Objects.toString(file.getOriginalFilename(), "").toLowerCase(java.util.Locale.ROOT);
-        if (file.isEmpty() || file.getSize() > 5_000_000 || !(name.endsWith(".pdf") || name.endsWith(".docx")))
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "Choose a PDF or DOCX under 5 MB.");
-        byte[] magic;
-        try (var stream = file.getInputStream()) { magic = stream.readNBytes(5); }
-        boolean pdf = java.util.Arrays.equals(magic, new byte[]{'%', 'P', 'D', 'F', '-'});
-        boolean docx = magic.length == 5 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4;
-        if (!(name.endsWith(".pdf") && pdf || name.endsWith(".docx") && docx))
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "The selected file does not match its extension.");
-        var extracted = extractor.getResumeDetailsFromOpenAiForCandidate(file);
-        if (extracted == null)
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
-                    "We could not extract this resume. You can enter your details manually.");
-        extracted.setId(null);
-        return extracted;
+        return importer.read(file);
     }
 }

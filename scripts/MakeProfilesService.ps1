@@ -1,3 +1,18 @@
+function Assert-MySqlBackupSkipApproval {
+    param(
+        [string] $EventName,
+        [string] $Ref,
+        [string] $ReleaseCommit,
+        [string] $ApprovedCommit,
+        [switch] $ApprovedRestoreException
+    )
+    if ($EventName -ne 'workflow_dispatch' -or $Ref -ne 'refs/heads/master' -or
+        $ReleaseCommit -cnotmatch '^[a-f0-9]{40}$' -or $ReleaseCommit -cne $ApprovedCommit -or
+        $ApprovedRestoreException) {
+        throw 'Skipping MySQL backup requires a manual master dispatch with the exact approved release SHA and no restore exception.'
+    }
+}
+
 function Assert-MySqlRestoreEvidence {
     param($Manifest, [string] $ReleaseCommit, [switch] $ApprovedException)
 

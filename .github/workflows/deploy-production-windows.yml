@@ -44,7 +44,8 @@ jobs:
             $stream.Dispose()
             'WarWriteHandle=Allowed'
           } catch {
-            "WarWriteHandle=Denied Exception=$($_.Exception.GetType().Name) HResult=$($_.Exception.HResult)"
+            $cause = $_.Exception.GetBaseException()
+            "WarWriteHandle=Denied Exception=$($cause.GetType().Name) HResult=$(('{0:X8}' -f $cause.HResult))"
           }
           $service = Get-Service -Name MakeProfilesProd
           "ServiceStatus=$($service.Status)"

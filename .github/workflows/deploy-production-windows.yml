@@ -14,11 +14,9 @@ jobs:
         shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe'" | ForEach-Object {
-            $c=$_.CommandLine
-            if ($c -match 'npm-cli\.js.*\bci\b|npm\.cmd.*\bci\b') { $kind='npm-ci' }
-            elseif ($c -match '@angular[/\\]cli|ng\.js.*build') { $kind='angular-build' }
-            elseif ($c -match 'generate-sitemap') { $kind='sitemap' }
-            else { return }
-            "Kind=$kind PID=$($_.ProcessId) Created=$($_.CreationDate)"
+          $ps=@(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe' OR Name='powershell.exe'")
+          foreach($p in $ps) {
+            $c=[string]$p.CommandLine
+            $kind=if($c -match 'npm-cli|npm\.cmd'){'npm'}elseif($c -match 'ng\.js|@angular'){'angular'}elseif($c -match 'generate-sitemap'){'sitemap'}else{'other'}
+            "ProcessType=$($p.Name) Kind=$kind PID=$($p.ProcessId) Parent=$($p.ParentProcessId) Visible=$([bool]$c)"
           }

@@ -47,6 +47,7 @@ jobs:
           $names=@(@($cfg.AppEnvironment)+@($cfg.AppEnvironmentExtra) | Where-Object {$_} | ForEach-Object {($_ -split '=',2)[0]} | Where-Object {$_ -match '(?i)jwt|signing|token'})
           "ServiceAuthPropertyNames=$($names -join ',')"
           foreach($name in 'MAKEPROFILES_JWT_KEY','JWT_SECRET','JWT_SECRET_KEY','JWT_KEY'){
-            "$name MachineConfigured=$(![string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Machine')))"
+            $present=![string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Machine'))
+            "$name MachineConfigured=$present"
           }
           $source=$null;$matchKey=$null;$classText=$null;$properties=$null

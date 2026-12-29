@@ -1,4 +1,4 @@
-name: Read MakeProfiles release readiness
+name: Inspect scoped service access
 on:
   workflow_dispatch:
 permissions:
@@ -10,20 +10,16 @@ jobs:
     environment: makeprofiles-production
     steps:
       - shell: powershell
-        env:
-          MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
-          WAR: ${{ vars.MP_REST_WAR }}
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $m=Get-Content -LiteralPath $env:MANIFEST -Raw | ConvertFrom-Json
-          "ManifestReadable=True"
-          "LiveWarHash=$((Get-FileHash -LiteralPath $env:WAR).Hash)"
-          "Service=$((Get-Service MakeProfilesProd).Status)"
-          $r=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8081/templates/get-all'
-          "RestHTTP=$($r.StatusCode)"
-          foreach($k in @('mysql','pdf')){
-            $entry=$m.$k
-            "$k archiveExists=$(Test-Path -LiteralPath $entry.path)"
+          "RunnerIdentity=$([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+          Get-CimInstance Win32_Service | Where-Object Name -Match '^(MakeProfilesProd|Hurecom.*)$' | ForEach-Object {
+            $key="HKLM:\SYSTEM\CurrentControlSet\Services\$($_.Name)\Parameters"
+            try {
+              $null=Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+              "Service=$($_.Name) ParametersReadable=True"
+            } catch {
+              "Service=$($_.Name) ParametersReadable=False"
+            }
           }
-          $m.PSObject.Properties.Name | Where-Object { $_ -match 'time|date|completed|age|release|exception' } | ForEach-Object { "ManifestField=$_"} 
 

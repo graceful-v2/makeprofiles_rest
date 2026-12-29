@@ -85,3 +85,24 @@ function Get-ServicePortOwner {
     }
     throw 'The REST port listener does not belong to the configured service.'
 }
+
+function Get-VerifiedMakeProfilesArtifact {
+    param($Service, $Launch, $Owner)
+    # Get-ServicePortOwner has already verified the listener's service ancestry.
+    if ($Owner.Name -ine 'java.exe' -or [IO.Path]::GetFileName($Launch.Application) -ine 'java.exe') {
+        throw 'Expected Java as the dedicated service listener.'
+    }
+    $configured = Get-JavaLaunchArtifact $Launch.AppParameters $Launch.AppDirectory
+    if (-not $configured) { throw 'NSSM must specify a direct existing WAR.' }
+    if ($Owner.ExecutablePath -and $Owner.ExecutablePath -ine $Launch.Application) {
+        throw 'Java executable differs from NSSM configuration.'
+    }
+    if ($Owner.CommandLine) {
+        $arguments = $Owner.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', ''
+        $running = Get-JavaLaunchArtifact $arguments $Launch.AppDirectory
+        if (-not $running -or $running -ine $configured) { throw 'Running Java artifact differs from NSSM configuration.' }
+    } else {
+        Write-Host 'Java command line unavailable. Using verified service ancestry and NSSM launch configuration.'
+    }
+    $configured
+}

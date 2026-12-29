@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles npm build status
+name: Inspect MakeProfiles npm stage
 on:
   workflow_dispatch:
 permissions:
@@ -10,21 +10,17 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect npm status without logging arguments
+      - name: Inspect npm stage without exposing log contents
         shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
           $logs=Join-Path $env:LOCALAPPDATA 'npm-cache\_logs'
-          if(Test-Path -LiteralPath $logs) {
-            Get-ChildItem -LiteralPath $logs -Filter '*debug-0.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object {
-              $tail=Get-Content -LiteralPath $_.FullName -Tail 100
-              $codes=[regex]::Matches(($tail -join [char]10),'\b(ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|EACCES|EPERM|EINTEGRITY|E404|E403|E429|ECONNREFUSED|ERESOLVE)\b') | ForEach-Object {$_.Value} | Select-Object -Unique
-              "NpmLogModified=$($_.LastWriteTimeUtc.ToString('o')) Errors=$($codes -join ',')"
-            }
-          } else { 'NpmLogUnavailable' }
-          $before=@{}
-          Get-Process node -ErrorAction SilentlyContinue | ForEach-Object {$before[$_.Id]=$_.CPU}
-          Start-Sleep -Seconds 8
-          Get-Process node -ErrorAction SilentlyContinue | ForEach-Object {
-            if($before.ContainsKey($_.Id)) { "NodePid=$($_.Id) CpuDelta=$([math]::Round(($_.CPU-$before[$_.Id]),2))" }
+          $f=Get-ChildItem -LiteralPath $logs -Filter '*debug-0.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if(!$f) { throw 'No npm log' }
+          $lines=@(Get-Content -LiteralPath $f.FullName)
+          $tail=($lines | Select-Object -Last 20) -join [char]10
+          "LogLines=$($lines.Count) Bytes=$($f.Length) Modified=$($f.LastWriteTimeUtc.ToString('o'))"
+          foreach($pattern in @('http fetch','timing','silly','verbose','error','warn','reify','idealTree','audit','cache','ETIMEDOUT','ECONNRESET','ENOTFOUND','EAI_AGAIN','EACCES','EPERM','EINTEGRITY','E404','E403','E429','ECONNREFUSED','ERESOLVE','verbose exit','verbose code')) {
+            $n=[regex]::Matches($tail,[regex]::Escape($pattern),'IgnoreCase').Count
+            if($n) { "Stage=$pattern Count=$n" }
           }

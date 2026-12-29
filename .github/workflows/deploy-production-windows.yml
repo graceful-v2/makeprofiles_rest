@@ -1,4 +1,4 @@
-name: Verify deployed MakeProfiles UI index
+name: Compare MakeProfiles UI asset references
 on:
   workflow_dispatch:
 permissions:
@@ -10,11 +10,9 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Read deployed index hash
+      - name: Read deployed UI asset names
         shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $index='C:\nginx-1.29.8\html\make-profile\index.html'
-          "LiveIndexSHA256=$((Get-FileHash -LiteralPath $index -Algorithm SHA256).Hash)"
-          $war='C:\Apps\hurecomv2rest\profilev2rest.war'
-          "LiveWarSHA256=$((Get-FileHash -LiteralPath $war -Algorithm SHA256).Hash)"
+          $html=[IO.File]::ReadAllText('C:\nginx-1.29.8\html\make-profile\index.html')
+          [regex]::Matches($html,'(?:runtime|polyfills|scripts|main)(?:\.[a-f0-9]+)?\.js') | ForEach-Object { "Asset=$($_.Value)" }

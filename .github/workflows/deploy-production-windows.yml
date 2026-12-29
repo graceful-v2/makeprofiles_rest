@@ -46,6 +46,11 @@ jobs:
                   if($lines[$i] -match '(?i)could not resolve placeholder') { 'FailureCategory=MissingProperty' }
                   if($lines[$i] -match '(?i)accessdeniedexception|access is denied|access denied') { 'FailureCategory=AccessDenied' }
                   if($lines[$i] -match '(?i)failed to load.*(config|propert)|configdatalocationnotfoundexception') { 'FailureCategory=ConfigFileUnavailable' }
+                  if($lines[$i] -match '(?i)unable to determine dialect|cannot determine dialect') { 'FailureCategory=JdbcDialectResolution' }
+                  if($lines[$i] -match '(?i)unable to obtain.*jdbc connection|could not open.*connection') { 'FailureCategory=JdbcConnectionUnavailable' }
+                  if($lines[$i] -match '(?i)access denied for user|authentication failed for user') { 'FailureCategory=DatabaseAuthentication' }
+                  if($lines[$i] -match '(?i)jdbc url.*(not specified|not set)|url attribute is not specified|failed to configure a datasource|failed to determine a suitable driver') { 'FailureCategory=DatasourceConfiguration' }
+                  if($lines[$i] -match '(?i)no suitable driver|cannot load driver class') { 'FailureCategory=JdbcDriver' }
                 }
               }
             } catch { 'Log unavailable to runner' }

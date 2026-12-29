@@ -12,6 +12,10 @@ on:
         type: boolean
         required: true
         default: false
+      skip_mysql_backup:
+        description: 'Explicitly skip MySQL backup verification for this approved release (no database rollback)'
+        type: boolean
+        default: false
       approved_mysql_restore_exception:
         type: boolean
         default: false
@@ -89,9 +93,11 @@ jobs:
           MP_BACKUP_ROOT: ${{ vars.MP_BACKUP_ROOT }}
           MP_BACKUP_MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
           MP_REST_HEALTH_URL: ${{ vars.MP_REST_HEALTH_URL }}
-          RESTORE_EXCEPTION: ${{ github.event_name == 'workflow_dispatch' && inputs.approved_mysql_restore_exception || vars.MP_APPROVED_MYSQL_RESTORE_EXCEPTION == 'true' }}
+          MP_APPROVED_REST_SHA: ${{ vars.MP_APPROVED_REST_SHA }}
+          SKIP_MYSQL_BACKUP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_mysql_backup }}
+          RESTORE_EXCEPTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.approved_mysql_restore_exception) || (github.event_name == 'push' && vars.MP_APPROVED_MYSQL_RESTORE_EXCEPTION == 'true') }}
         run: |
-          .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' -ApprovedMySqlRestoreException:($env:RESTORE_EXCEPTION -eq 'true')
+          .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' -ApprovedMySqlRestoreException:($env:RESTORE_EXCEPTION -eq 'true') -ApprovedNoMySqlBackup:($env:SKIP_MYSQL_BACKUP -eq 'true')
   ui_release:
     needs: deploy
     if: (github.event_name == 'push' || inputs.coordinate_ui) && needs.deploy.result == 'success' && needs.deploy.outputs.already_deployed != 'true'

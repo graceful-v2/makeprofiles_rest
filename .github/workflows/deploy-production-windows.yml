@@ -37,6 +37,7 @@ jobs:
           $running = Get-JavaLaunchArtifact $arguments $launch.AppDirectory
           $identityMatches = [IO.Path]::GetFileName($launch.Application) -eq 'java.exe' -and $owner.ExecutablePath -eq $launch.Application -and $live -eq $configured -and $live -eq $running
           Write-Output "JavaConfigured=$([IO.Path]::GetFileName($launch.Application) -eq 'java.exe'); JavaOwnerMatches=$($owner.ExecutablePath -eq $launch.Application); ConfiguredWarMatches=$($live -eq $configured); RunningWarMatches=$($live -eq $running)"
+          Write-Output "ListenerName=$($owner.Name); ExecutablePathPresent=$([bool]$owner.ExecutablePath); CommandLinePresent=$([bool]$owner.CommandLine); JarSwitchPresent=$($arguments -match '(?:^|\s)-jar(?:\s|$)')"
           Write-Output "ConfiguredArtifactResolved=$([bool]$configured); RunningArtifactResolved=$([bool]$running); Classpath=$($arguments -match '(?:^|\s)(?:-cp|-classpath|--class-path)(?:\s|=)'); ArgumentFile=$($arguments -match '(?:^|\s)@')"
           foreach ($other in Get-CimInstance Win32_Service | Where-Object Name -Match '^Hurecom') {
             if ($other.PathName -notmatch '\\nssm\.exe') { continue }

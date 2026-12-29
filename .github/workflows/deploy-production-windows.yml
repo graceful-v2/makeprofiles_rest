@@ -1,4 +1,4 @@
-name: Check MakeProfiles rollback configuration availability
+name: Inspect MakeProfiles authentication compatibility
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,23 +9,44 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Check packaged configuration presence only
+      - uses: actions/checkout@v4
+        with:
+          ref: 360fe464e635d6a723f35a11823809ec10bfbdc4
+          persist-credentials: false
+      - name: Compare legacy signing configuration without revealing values
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
+          $war='C:\Program Files\MP-4f0d105\rest-20261228192024-8f165956099741d198fd69d0c2e6eeda\previous.war'
+          if((Get-FileHash -LiteralPath $war).Hash -ne 'A8745DB057D65EB6D68066A16B66301415CDF6D94D07445A114F5A23A2E50B0E'){throw 'Rollback hash mismatch'}
+          $source=Get-Content -LiteralPath 'src/main/java/com/make_profile/security/JwtUtil.java' -Raw
+          $matchKey=[regex]::Match($source,'SECRET_KEY_STRING\s*=\s*"([^"]+)"')
+          if(!$matchKey.Success){throw 'Legacy source key declaration absent'}
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z=[IO.Compression.ZipFile]::OpenRead('C:\Program Files\MP-4f0d105\rest-20261228192024-8f165956099741d198fd69d0c2e6eeda\previous.war')
+          $zip=[IO.Compression.ZipFile]::OpenRead($war)
           try{
-            $entry=$z.GetEntry('WEB-INF/classes/application.properties')
-            if($entry){
-              $reader=[IO.StreamReader]::new($entry.Open())
-              try{$text=$reader.ReadToEnd()}finally{$reader.Dispose()}
-              foreach($key in 'spring.security.oauth2.client.registration.google.client-id','spring.security.oauth2.client.registration.google.client-secret','makeprofiles.jwt-key','jwt.secret'){
-                $m=[regex]::Match($text,('(?m)^\s*'+[regex]::Escape($key)+'\s*=\s*(.+)$'))
-                $literal=$m.Success -and ![string]::IsNullOrWhiteSpace($m.Groups[1].Value) -and !$m.Groups[1].Value.Trim().StartsWith('$'+'{')
-                "$key Present=$($m.Success) LiteralConfigured=$literal"
-              }
-            }else{'No packaged application.properties'}
-            "LegacyJwtClassPresent=$([bool]$z.GetEntry('WEB-INF/classes/com/make_profile/security/JwtUtil.class'))"
-          }finally{$z.Dispose()}
+            $entry=$zip.GetEntry('WEB-INF/classes/com/make_profile/security/JwtUtil.class')
+            if(!$entry){throw 'Legacy signing class absent'}
+            $mem=[IO.MemoryStream]::new()
+            $stream=$entry.Open()
+            try{$stream.CopyTo($mem)}finally{$stream.Dispose()}
+            $classText=[Text.Encoding]::UTF8.GetString($mem.ToArray())
+            "LegacySourceKeyMatchesWarClass=$($classText.Contains($matchKey.Groups[1].Value))"
+            "LegacyKeyBytes=$([Text.Encoding]::UTF8.GetByteCount($matchKey.Groups[1].Value)); LegacySourceSetsTokenId=$($source -match '\.id\(')"
+            $mem.Dispose()
+            $prop=$zip.GetEntry('WEB-INF/classes/application.properties')
+            if($prop){
+              $reader=[IO.StreamReader]::new($prop.Open())
+              try{$properties=$reader.ReadToEnd()}finally{$reader.Dispose()}
+              $names=@([regex]::Matches($properties,'(?im)^\s*([^#\s=:]*(?:jwt|signing|token)[^=\s:]*)\s*[=:]') | ForEach-Object {$_.Groups[1].Value})
+              "PackagedAuthPropertyNames=$($names -join ',')"
+            }
+          }finally{$zip.Dispose()}
+          $cfg=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\MakeProfilesProd\Parameters'
+          $names=@(@($cfg.AppEnvironment)+@($cfg.AppEnvironmentExtra) | Where-Object {$_} | ForEach-Object {($_ -split '=',2)[0]} | Where-Object {$_ -match '(?i)jwt|signing|token'})
+          "ServiceAuthPropertyNames=$($names -join ',')"
+          foreach($name in 'MAKEPROFILES_JWT_KEY','JWT_SECRET','JWT_SECRET_KEY','JWT_KEY'){
+            "$name MachineConfigured=$(![string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Machine')))"
+          }
+          $source=$null;$matchKey=$null;$classText=$null;$properties=$null

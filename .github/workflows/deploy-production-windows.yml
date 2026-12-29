@@ -1,4 +1,4 @@
-name: Verify MakeProfiles UI normalized index
+name: Read MakeProfiles release readiness
 on:
   workflow_dispatch:
 permissions:
@@ -8,14 +8,22 @@ jobs:
     if: github.ref == 'refs/heads/ops/verify-makeprofiles-production-readiness'
     runs-on: [self-hosted, Windows, X64, makeprofiles-production]
     environment: makeprofiles-production
-    timeout-minutes: 5
     steps:
-      - name: Hash normalized index text
-        shell: powershell
+      - shell: powershell
+        env:
+          MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
+          WAR: ${{ vars.MP_REST_WAR }}
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $s=[IO.File]::ReadAllText('C:\nginx-1.29.8\html\make-profile\index.html').Replace("`r`n","`n")
-          $b=[Text.Encoding]::UTF8.GetBytes($s)
-          $sha=[Security.Cryptography.SHA256]::Create()
-          "NormalizedIndexSHA256=$([BitConverter]::ToString($sha.ComputeHash($b)).Replace('-',''))"
-          "NormalizedIndexLength=$($b.Length)"
+          $m=Get-Content -LiteralPath $env:MANIFEST -Raw | ConvertFrom-Json
+          "ManifestReadable=True"
+          "LiveWarHash=$((Get-FileHash -LiteralPath $env:WAR).Hash)"
+          "Service=$((Get-Service MakeProfilesProd).Status)"
+          $r=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8081/templates/get-all'
+          "RestHTTP=$($r.StatusCode)"
+          foreach($k in @('mysql','pdf')){
+            $entry=$m.$k
+            "$k archiveExists=$(Test-Path -LiteralPath $entry.path)"
+          }
+          $m.PSObject.Properties.Name | Where-Object { $_ -match 'time|date|completed|age|release|exception' } | ForEach-Object { "ManifestField=$_"} 
+

@@ -34,6 +34,20 @@ jobs:
                 $matchesFound=@(for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match $pattern){$i+1}})
                 if($matchesFound.Count){"Category=$pattern Count=$($matchesFound.Count) LastTailLine=$($matchesFound[-1])"}
               }
+              $start=-1
+              for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match 'APPLICATION FAILED TO START|Application run failed'){$start=$i}}
+              if($start -ge 0) {
+                "LatestFailureStartLine=$($start+1)"
+                for($i=$start;$i -lt $lines.Count;$i++) {
+                  if($lines[$i] -match 'Caused by:\s*([a-zA-Z0-9_.$]+(?:Exception|Error))') { "CauseType=$($Matches[1])" }
+                  if($lines[$i] -match '(?i)jwtutil') { 'FailureReference=JwtUtil' }
+                  if($lines[$i] -match '(?i)illegal base64 character|input byte array has wrong|last unit does not have enough valid bits') { 'FailureCategory=InvalidBase64' }
+                  if($lines[$i] -match '(?i)weakkeyexception|key byte array is \d+ bits') { 'FailureCategory=WeakSigningKey' }
+                  if($lines[$i] -match '(?i)could not resolve placeholder') { 'FailureCategory=MissingProperty' }
+                  if($lines[$i] -match '(?i)accessdeniedexception|access is denied|access denied') { 'FailureCategory=AccessDenied' }
+                  if($lines[$i] -match '(?i)failed to load.*(config|propert)|configdatalocationnotfoundexception') { 'FailureCategory=ConfigFileUnavailable' }
+                }
+              }
             } catch { 'Log unavailable to runner' }
           }
           $nginxRoot='C:\nginx-1.29.8\conf'

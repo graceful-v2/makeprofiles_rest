@@ -21,12 +21,9 @@ if ($service.Name -ne 'MakeProfilesProd') { throw 'Expected the dedicated MakePr
 $launch = Get-NssmLaunchConfiguration $service
 $configuredWar = Get-JavaLaunchArtifact $launch.AppParameters $launch.AppDirectory
 $owner = Get-ServicePortOwner $service $health.Port
-$runningArguments = $owner.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', ''
-$runningWar = Get-JavaLaunchArtifact $runningArguments $launch.AppDirectory
-if ([IO.Path]::GetFileName($launch.Application) -ne 'java.exe' -or
-    $owner.ExecutablePath -ne $launch.Application -or
-    $live -ne $configuredWar -or $live -ne $runningWar) {
-    throw 'NSSM and the running Java listener must identify the same dedicated MakeProfiles WAR.'
+$runningWar = Get-VerifiedMakeProfilesArtifact $service $launch $owner
+if ($live -ine $configuredWar -or $live -ine $runningWar) {
+    throw 'NSSM and the dedicated Java listener must identify the same MakeProfiles WAR.'
 }
 foreach ($other in Get-CimInstance Win32_Service | Where-Object Name -Match '^Hurecom') {
     if ($other.PathName -notmatch '\\nssm\.exe') { continue }

@@ -14,8 +14,7 @@ $service = Get-CimInstance Win32_Service -Filter "Name='MakeProfilesProd'"
 if ($service) {
     $launch = Get-NssmLaunchConfiguration $service
     $owner = Get-ServicePortOwner $service 8081
-    $runningArguments = $owner.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', ''
-    $makeProfilesWar = Get-JavaLaunchArtifact $runningArguments $launch.AppDirectory
+    $makeProfilesWar = Get-VerifiedMakeProfilesArtifact $service $launch $owner
     $containsMakeProfilesClass = $false
     if ($makeProfilesWar) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -34,10 +33,10 @@ if ($service) {
         PortOwnerPid = $owner.ProcessId
         PortOwnerExecutable = $owner.ExecutablePath
         ConfiguredArtifact = Get-JavaLaunchArtifact $launch.AppParameters $launch.AppDirectory
-        RunningArtifact = $makeProfilesWar
+        VerifiedConfiguredArtifact = $makeProfilesWar
         ContainsMakeProfilesClass = $containsMakeProfilesClass
-        UsesClasspath = $runningArguments -match '(?:^|\s)(?:-cp|-classpath|--class-path)(?:\s|=)'
-        UsesArgumentFile = $runningArguments -match '(?:^|\s)@'
+        CommandLineVisible = [bool]$owner.CommandLine
+        ExecutablePathVisible = [bool]$owner.ExecutablePath
     } | Format-List
     Get-CimInstance Win32_Service | Where-Object Name -Match '^Hurecom' | ForEach-Object {
         $other = $_

@@ -1,4 +1,4 @@
-name: Compare MakeProfiles UI asset references
+name: Verify MakeProfiles UI normalized index
 on:
   workflow_dispatch:
 permissions:
@@ -10,9 +10,12 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Read deployed UI asset names
+      - name: Hash normalized index text
         shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $html=[IO.File]::ReadAllText('C:\nginx-1.29.8\html\make-profile\index.html')
-          [regex]::Matches($html,'(?:runtime|polyfills|scripts|main)(?:\.[a-f0-9]+)?\.js') | ForEach-Object { "Asset=$($_.Value)" }
+          $s=[IO.File]::ReadAllText('C:\nginx-1.29.8\html\make-profile\index.html').Replace("`r`n","`n")
+          $b=[Text.Encoding]::UTF8.GetBytes($s)
+          $sha=[Security.Cryptography.SHA256]::Create()
+          "NormalizedIndexSHA256=$([BitConverter]::ToString($sha.ComputeHash($b)).Replace('-',''))"
+          "NormalizedIndexLength=$($b.Length)"

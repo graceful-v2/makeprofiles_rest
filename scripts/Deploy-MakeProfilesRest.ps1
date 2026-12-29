@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'MakeProfilesService.ps1')
+. (Join-Path $PSScriptRoot 'MakeProfilesReleaseEvidence.ps1')
 foreach ($name in @('MP_REST_SERVICE','MP_REST_WAR','MP_BACKUP_ROOT','MP_BACKUP_MANIFEST','MP_REST_HEALTH_URL')) {
     if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing configuration: $name" }
 }
@@ -25,14 +26,27 @@ $runningWar = Get-VerifiedMakeProfilesArtifact $service $launch $owner
 if ($live -ine $configuredWar -or $live -ine $runningWar) {
     throw 'NSSM and the dedicated Java listener must identify the same MakeProfiles WAR.'
 }
+$needsSeparationEvidence = $false
 foreach ($other in Get-CimInstance Win32_Service | Where-Object Name -Match '^Hurecom') {
     if ($other.PathName -notmatch '\\nssm\.exe') { continue }
-    $otherLaunch = Get-NssmLaunchConfiguration $other
+    try {
+        $otherLaunch = Get-NssmLaunchConfiguration $other
+    } catch {
+        if ($_.CategoryInfo.Category -ne 'PermissionDenied' -and
+            $_.Exception -isnot [Security.SecurityException] -and
+            $_.Exception -isnot [UnauthorizedAccessException]) { throw }
+        $needsSeparationEvidence = $true
+        continue
+    }
     $otherArtifact = Get-JavaLaunchArtifact $otherLaunch.AppParameters $otherLaunch.AppDirectory
     if ($otherArtifact -eq $live -or
         (-not $otherArtifact -and $otherLaunch.AppDirectory -eq $launch.AppDirectory)) {
         throw 'Could not rule out HURECOM use of the selected WAR.'
     }
+}
+if ($needsSeparationEvidence) {
+    Assert-ProtectedMakeProfilesSeparation -ReleaseCommit $env:GITHUB_SHA -LiveWar $live
+    Write-Output 'Administrator-protected HURECOM separation evidence verified.'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 foreach ($path in @($live, (Resolve-Path -LiteralPath $Artifact).Path)) {

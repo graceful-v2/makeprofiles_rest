@@ -30,3 +30,6 @@ jobs:
       - name: Test release approval guards
         shell: pwsh
         run: ./scripts/Test-MakeProfilesReleaseGuards.ps1
+      - name: Test protected service separation evidence
+        shell: pwsh
+        run: ./scripts/Test-MakeProfilesSeparationEvidence.ps1

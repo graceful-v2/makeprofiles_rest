@@ -33,14 +33,15 @@ try {
             sessionStorage.setItem('userId','1');
         }
     });
-    let saved;
+    let saved, failSave=false, writes=0;
     await context.route('**/*', route => {
         const request = route.request();
         const url = new URL(request.url());
-        if (url.origin === origin) return route.continue();
+        if (url.origin === origin && !url.pathname.startsWith('/profilev2rest/')) return route.continue();
         if (!url.pathname.includes('/career/') && !url.pathname.endsWith('/templates/get-all')) return route.abort();
         const path = url.pathname;
         let result = [];
+        if(path.endsWith('/career/writing')) result={suggestion:'Reviewed example'};
         if (path.endsWith('/career/resumes/preview')) result = {html:'<html><head></head><body><h1>Fixture resume</h1><p>Example summary</p></body></html>'};
         if (path.endsWith('/career/resumes') && request.method() === 'POST') {
             const draft = request.postDataJSON();
@@ -48,6 +49,8 @@ try {
             result = saved;
         } else if (path.endsWith('/career/resumes') && saved) result = [saved];
         if (path.endsWith('/career/resumes/fixture-id') && request.method() === 'PUT') {
+            writes++;
+            if(failSave) return route.fulfill({status:500,json:{message:'Fixture failure'}});
             const draft = request.postDataJSON();
             saved = {id:'fixture-id',title:draft.title,revision:draft.revision+1,draft:draft.profile};
             result = saved;
@@ -68,8 +71,41 @@ try {
     await page.getByRole('button',{name:'Create a resume'}).click();
     await page.getByLabel('Full name',{exact:true}).fill('Fixture Profile');
     await page.getByLabel('Summary',{exact:true}).fill('Example summary');
+    const button=name=>page.getByRole('button',{name,exact:true});
+    await button('Save Resume').click();
+    await page.getByText(/Saved successfully/).waitFor();
+    const count=writes;
+    await page.waitForTimeout(950);
+    assert.equal(writes,count);
+    failSave=true;
+    await page.getByLabel('Phone',{exact:true}).fill('5550101');
+    await button('Save Resume').click();
+    await button('Retry').waitFor();
+    assert.equal(await page.getByLabel('Phone',{exact:true}).inputValue(),'5550101');
+    assert.equal(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
+    failSave=false;
+    await button('Retry').click();
+    await page.getByText(/Saved successfully/).waitFor();
+    assert.equal(saved.draft.mobileNumber,'5550101');
+    await page.getByLabel('Workspace theme').selectOption({label:'Elegant Violet'});
+    await button('Suggest a summary').click();
+    await button('Dismiss').click();
+    assert.equal(await page.getByLabel('Summary',{exact:true}).inputValue(),'Example summary');
+    await button('Suggest a summary').click();
+    await button('Use as summary').click(); await page.waitForFunction(()=>document.querySelector('textarea[aria-label=Summary]').value==='Reviewed example');
+    assert.equal(await page.getByLabel('Summary',{exact:true}).inputValue(),'Reviewed example');
+    await button('Undo').click();
+
+    await page.locator('summary').filter({hasText:/Skills/}).click();
+    await button('+ Java').click();
+    await page.getByLabel('Search skills').fill('Fixture skill');
+    await button('Add skill').click();
+    await button('Java ×').click();
+    await page.getByLabel('Workspace theme').selectOption({label:'Professional Teal'});
     await page.getByLabel('Template',{exact:true}).selectOption('Accessible');
     await page.getByText('Customize design and sections',{exact:true}).click();
+    await button('Move Education up').click();
+    await page.waitForFunction(()=>document.querySelector('.editor-preview li:nth-child(2)')?.textContent.includes('Education'));
     await page.getByLabel('Typeface',{exact:true}).selectOption('serif');
     await page.getByRole('button',{name:'Undo edit',exact:true}).click();
     await page.waitForFunction(() => document.querySelector('select[aria-label="Typeface"]')?.value === 'sans');
@@ -79,6 +115,8 @@ try {
     assert.equal(await page.getByLabel('Typeface',{exact:true}).inputValue(),'serif');
     await page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/fixture-id'));
     await page.frameLocator('iframe[title="Resume preview"]').getByText('Example summary').waitFor();
+    await page.getByText('Customize design and sections',{exact:true}).click();
+    await page.mouse.move(0,0);
     for (const width of [360,390,768,1024,1366,1920]) {
         await page.setViewportSize({width,height:1000});
         const layout = await page.evaluate(() => ({
@@ -91,18 +129,25 @@ try {
         assert.ok(layout.actual <= layout.expected + 1, 'horizontal overflow at ' + width + ': ' + JSON.stringify(layout));
         if (screenshots && [390,1366].includes(width)) {
             await mkdir(screenshots,{recursive:true});
-            await page.screenshot({path:resolve(screenshots, 'makeprofiles-editor-' + width + '.png'),fullPage:true});
+            await page.evaluate(()=>window.scrollTo(0,0));
+            await page.waitForTimeout(400);
+            await page.screenshot({path:resolve(screenshots, 'makeprofiles-editor-' + width + '.png'),fullPage:false});
         }
         if (width <= 390) {
             await page.getByRole('button',{name:'Preview',exact:true}).click();
             await page.frameLocator('iframe[title="Resume preview"]').getByText('Example summary').waitFor();
             if (screenshots && width === 390) {
-                await page.screenshot({path:resolve(screenshots, 'makeprofiles-print-view-390.png'),fullPage:true});
+                await page.screenshot({path:resolve(screenshots, 'makeprofiles-print-view-390.png'),fullPage:false});
             }
             await page.getByRole('button',{name:'Edit',exact:true}).click();
             await page.getByLabel('Full name',{exact:true}).waitFor();
         }
     }
+    assert.equal(saved.draft.skills,'Fixture skill');
+    assert.equal(saved.draft.design.order[1],'education');
+    await button('Settings').click();
+    await page.goBack();
+    await page.getByLabel('Full name',{exact:true}).waitFor();
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'Untitled resume'}).click();
     assert.equal(await page.getByLabel('Full name',{exact:true}).inputValue(),'Fixture Profile');

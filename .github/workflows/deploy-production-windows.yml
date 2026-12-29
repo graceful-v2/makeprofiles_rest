@@ -1,4 +1,4 @@
-name: Inspect MakeProfiles npm stage
+name: Verify deployed MakeProfiles UI index
 on:
   workflow_dispatch:
 permissions:
@@ -10,17 +10,11 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect npm stage without exposing log contents
+      - name: Read deployed index hash
         shell: powershell
         run: |
           if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
-          $logs=Join-Path $env:LOCALAPPDATA 'npm-cache\_logs'
-          $f=Get-ChildItem -LiteralPath $logs -Filter '*debug-0.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if(!$f) { throw 'No npm log' }
-          $lines=@(Get-Content -LiteralPath $f.FullName)
-          $tail=($lines | Select-Object -Last 20) -join [char]10
-          "LogLines=$($lines.Count) Bytes=$($f.Length) Modified=$($f.LastWriteTimeUtc.ToString('o'))"
-          foreach($pattern in @('http fetch','timing','silly','verbose','error','warn','reify','idealTree','audit','cache','ETIMEDOUT','ECONNRESET','ENOTFOUND','EAI_AGAIN','EACCES','EPERM','EINTEGRITY','E404','E403','E429','ECONNREFUSED','ERESOLVE','verbose exit','verbose code')) {
-            $n=[regex]::Matches($tail,[regex]::Escape($pattern),'IgnoreCase').Count
-            if($n) { "Stage=$pattern Count=$n" }
-          }
+          $index='C:\nginx-1.29.8\html\make-profile\index.html'
+          "LiveIndexSHA256=$((Get-FileHash -LiteralPath $index -Algorithm SHA256).Hash)"
+          $war='C:\Apps\hurecomv2rest\profilev2rest.war'
+          "LiveWarSHA256=$((Get-FileHash -LiteralPath $war -Algorithm SHA256).Hash)"

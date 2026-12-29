@@ -1,4 +1,4 @@
-name: Inspect existing scheduled backup eligibility
+name: Inspect available MakeProfiles release manifests
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,20 +9,18 @@ jobs:
     environment: makeprofiles-production
     timeout-minutes: 5
     steps:
-      - name: Inspect scheduled backup metadata without modifying backups
+      - name: Inspect existing release evidence only
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if($env:COMPUTERNAME -ne 'VMI3272481'){throw 'Wrong host'}
-          try{
-            $files=@(Get-ChildItem -LiteralPath 'C:\HurecomBackups' -Filter 'HURECOM_*.7z' -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
-            foreach($f in $files){"Archive=$($f.Name); Written=$($f.LastWriteTime.ToString('o')); Bytes=$($f.Length)"}
-          }catch{'Scheduled archive directory is not readable to the runner.'}
-          try{
-            $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-TaskScheduler/Operational';Id=102;StartTime=(Get-Date).AddDays(-2)} -ErrorAction Stop | Where-Object {
-              $xml=[xml]$_.ToXml()
-              $task=$xml.Event.EventData.Data | Where-Object Name -CEQ 'TaskName'
-              $task.'#text' -ceq '\HURECOM Daily Production Backup'
-            } | Select-Object -First 3)
-            foreach($e in $ev){"SchedulerCompletion=$($e.TimeCreated.ToString('o')); RecordId=$($e.RecordId)"}
-          }catch{'Scheduler completion evidence is unavailable to the runner.'}
+          $root='C:\Apps\makeprofiles-production-backups'
+          $files=@(Get-ChildItem -LiteralPath $root -File -Filter '*manifest*.json' | Sort-Object LastWriteTime -Descending | Select-Object -First 5)
+          foreach($f in $files){
+            try{
+              $m=Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
+              $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($m.mysql.completedAt)).TotalHours
+              "Manifest=$($f.FullName); ManifestSHA256=$((Get-FileHash -LiteralPath $f.FullName).Hash); Completed=$($m.mysql.completedAt); AgeHours=$age; SQLSHA256=$($m.mysql.sha256); ArchiveSHA256=$($m.mysql.archiveSha256); Release=$($m.mysqlRestoreException.releaseCommit); LocalOnlyApproved=$($m.mysqlRestoreException.localOnlyApproved); RemoteUpload=$($m.mysqlRestoreException.remoteUploadStatus)"
+            }catch{"Unreadable or invalid manifest: $($f.FullName)"}
+          }
+          if(!$files.Count){'No release manifests found.'}

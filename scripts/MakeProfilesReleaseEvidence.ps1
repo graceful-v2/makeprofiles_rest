@@ -69,7 +69,7 @@ function Assert-MakeProfilesSeparationRecord {
     $age = $Now - $created
     if ($age -lt [TimeSpan]::Zero -or $age.TotalMinutes -gt 60) { throw 'Separation evidence has expired.' }
     $expected = @($Services | Sort-Object Name)
-    $entries = @($Record.services | Sort-Object name)
+    $entries = @($Record.services | Sort-Object { $_.name })
     if ($expected.Count -eq 0 -or $entries.Count -ne $expected.Count) { throw 'HURECOM service inventory changed.' }
     for ($i = 0; $i -lt $expected.Count; $i++) {
         $service = $expected[$i]

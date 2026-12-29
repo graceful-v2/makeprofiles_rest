@@ -75,7 +75,6 @@ public class CareerToolsController {
 
     @PostMapping("/writing")
     public Map<String, String> write(Principal user, @RequestBody Writing request) {
-        if (key.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI is unavailable. You can keep editing.");
         String operation = bounded(request.operation(), 100);
         if (!Set.of("Improve", "Shorten", "Expand", "Correct grammar", "Cover letter", "LinkedIn", "Interview questions",
                 "Skill questions", "Career guidance", "Interview feedback", "Headline", "Summary", "Career objective", "Tailor resume").contains(operation))
@@ -83,6 +82,8 @@ public class CareerToolsController {
         String context = bounded(request.context(), 12000);
         if (context.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter the facts you want to use.");
         long owner = resumes.owner(user.getName());
+        if (!Boolean.TRUE.equals(request.useAi())) return Map.of("suggestion", LocalCareerWriting.suggest(operation, context));
+        if (key.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI is not configured. Turn off optional AI to use local writing.");
         db.update("INSERT IGNORE INTO mp_ai_usage(user_id,usage_day,requests) VALUES(?,CURRENT_DATE,0)", owner);
         if (db.update("UPDATE mp_ai_usage SET requests=requests+1 WHERE user_id=? AND usage_day=CURRENT_DATE AND requests<20", owner) != 1)
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "You reached today's AI limit.");
@@ -172,7 +173,9 @@ public class CareerToolsController {
         return text.strip();
     }
 
-    public record Writing(String operation, String context) {}
+    public record Writing(String operation, String context, Boolean useAi) {
+        public Writing(String operation, String context) { this(operation, context, false); }
+    }
     public record Analysis(boolean hasName, boolean hasContact, boolean hasHistory,
                            String summary, String skills, String jobDescription) {}
     public record Application(String status) {}

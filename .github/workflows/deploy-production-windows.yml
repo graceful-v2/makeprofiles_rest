@@ -1,136 +1,53 @@
-name: Coordinate MakeProfiles production release
+name: Inspect MakeProfiles deployment access
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
-    inputs:
-      coordinate_ui:
-        description: Coordinate the approved UI release after REST
-        type: boolean
-        default: false
-      readiness_verified:
-        type: boolean
-        required: true
-        default: false
-      skip_mysql_backup:
-        description: 'Explicitly skip MySQL backup verification for this approved release (no database rollback)'
-        type: boolean
-        default: false
-      approved_mysql_restore_exception:
-        type: boolean
-        default: false
 permissions:
   contents: read
-  actions: read
-concurrency:
-  group: makeprofiles-rest-production
-  cancel-in-progress: false
 jobs:
-  gate:
-    runs-on: windows-latest
-    environment: makeprofiles-production
-    outputs:
-      allowed: ${{ steps.check.outputs.allowed }}
-    steps:
-      - name: Check production release approval
-        id: check
-        shell: pwsh
-        env:
-          AUTO: ${{ vars.MP_AUTO_RELEASE }}
-          REST_SHA: ${{ vars.MP_APPROVED_REST_SHA }}
-          UI_SHA: ${{ vars.MP_APPROVED_UI_SHA }}
-          COORDINATE: ${{ inputs.coordinate_ui }}
-          MANUAL_READY: ${{ inputs.readiness_verified }}
-        run: |
-          $allowed = $false
-          if ($env:GITHUB_REF -eq 'refs/heads/master') {
-            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
-              $allowed = $env:MANUAL_READY -eq 'true' -and ($env:COORDINATE -ne 'true' -or $env:UI_SHA -match '^[a-f0-9]{40}$')
-            } else {
-              $allowed = $env:AUTO -eq 'true' -and $env:REST_SHA -eq $env:GITHUB_SHA -and $env:UI_SHA -match '^[a-f0-9]{40}$'
-            }
-          }
-          "allowed=$($allowed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          if (!$allowed) {
-            'Release skipped. Configure the production environment release variables or dispatch from master with readiness verified.' >> $env:GITHUB_STEP_SUMMARY
-          }
-  deploy:
-    needs: gate
-    if: needs.gate.outputs.allowed == 'true'
+  inspect:
+    if: github.ref == 'refs/heads/ops/probe-makeprofiles-deploy-access'
     runs-on: [self-hosted, Windows, X64, makeprofiles-production]
-    environment: makeprofiles-production
-    outputs:
-      already_deployed: ${{ steps.duplicate.outputs.already_deployed }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Build and test
+      - name: Inspect service and WAR access without changing them
         shell: powershell
         run: |
-          mvn -B clean package -DskipTests=false
-          if ($LASTEXITCODE -ne 0) { throw 'Maven failed' }
-      - name: Check previous successful release
-        id: duplicate
-        if: github.event_name == 'push'
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/workflows/deploy-production-windows.yml/runs?head_sha=$env:GITHUB_SHA&status=success&per_page=100"
-          $runs = (Invoke-RestMethod -Headers $headers -Uri $uri).workflow_runs
-          $done = @($runs | Where-Object { $_.id -ne [long]$env:GITHUB_RUN_ID -and $_.event -eq 'push' }).Count -gt 0
-          "already_deployed=$($done.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-      - name: Deploy dedicated REST service
-        if: steps.duplicate.outputs.already_deployed != 'true'
-        shell: powershell
-        env:
-          MP_REST_SERVICE: ${{ vars.MP_REST_SERVICE }}
-          MP_REST_WAR: ${{ vars.MP_REST_WAR }}
-          MP_BACKUP_ROOT: ${{ vars.MP_BACKUP_ROOT }}
-          MP_BACKUP_MANIFEST: ${{ vars.MP_BACKUP_MANIFEST }}
-          MP_REST_HEALTH_URL: ${{ vars.MP_REST_HEALTH_URL }}
-          MP_APPROVED_REST_SHA: ${{ vars.MP_APPROVED_REST_SHA }}
-          SKIP_MYSQL_BACKUP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_mysql_backup }}
-          RESTORE_EXCEPTION: ${{ (github.event_name == 'workflow_dispatch' && inputs.approved_mysql_restore_exception) || (github.event_name == 'push' && vars.MP_APPROVED_MYSQL_RESTORE_EXCEPTION == 'true') }}
-        run: |
-          .\scripts\Deploy-MakeProfilesRest.ps1 -Artifact 'target/profilev2rest-0.0.1-SNAPSHOT.war' -ApprovedMySqlRestoreException:($env:RESTORE_EXCEPTION -eq 'true') -ApprovedNoMySqlBackup:($env:SKIP_MYSQL_BACKUP -eq 'true')
-  ui_release:
-    needs: deploy
-    if: (github.event_name == 'push' || inputs.coordinate_ui) && needs.deploy.result == 'success' && needs.deploy.outputs.already_deployed != 'true'
-    runs-on: windows-latest
-    environment: makeprofiles-production
-    timeout-minutes: 50
-    steps:
-      - name: Request pinned UI release
-
-        shell: pwsh
-        env:
-          UI_DISPATCH_TOKEN: ${{ secrets.MP_UI_DISPATCH_TOKEN }}
-          UI_SHA: ${{ vars.MP_APPROVED_UI_SHA }}
-          REST_SHA: ${{ github.sha }}
-        run: |
-          if (!$env:UI_DISPATCH_TOKEN -or $env:UI_SHA -notmatch '^[a-f0-9]{40}$') { throw 'Missing UI release configuration' }
-          $headers = @{ Authorization = "Bearer $env:UI_DISPATCH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $body = @{ ref = 'master'; inputs = @{ rest_verified = 'true'; expected_sha = $env:UI_SHA; rest_sha = $env:REST_SHA } } | ConvertTo-Json -Depth 5
-          $listUri = 'https://api.github.com/repos/graceful-v2/makeprofiles_ui/actions/workflows/deploy-production.yml/runs?event=workflow_dispatch&per_page=100'
-          $existing = (Invoke-RestMethod -Headers $headers -Uri $listUri).workflow_runs |
-            Where-Object { $_.display_title -eq "MakeProfiles UI $env:REST_SHA" -and $_.head_sha -eq $env:UI_SHA } | Select-Object -First 1
-          if (!$existing) {
-            Invoke-RestMethod -Method Post -Uri 'https://api.github.com/repos/graceful-v2/makeprofiles_ui/actions/workflows/deploy-production.yml/dispatches' -Headers $headers -Body $body -ContentType 'application/json'
-          } elseif ($existing.status -eq 'completed' -and $existing.conclusion -ne 'success') {
-            throw 'Previous UI attempt failed. Inspect and rerun its failed jobs before retrying coordination.'
+          $ErrorActionPreference = 'Stop'
+          if ($env:COMPUTERNAME -ne 'VMI3272481') { throw 'Unexpected host' }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class ServiceAccessProbe {
+            [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            public static extern IntPtr OpenSCManager(string machine, string database, uint access);
+            [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            public static extern IntPtr OpenService(IntPtr manager, string name, uint access);
+            [DllImport("advapi32.dll", SetLastError=true)]
+            public static extern bool CloseServiceHandle(IntPtr handle);
           }
-
-          $deadline = (Get-Date).AddMinutes(45)
-          do {
-            Start-Sleep -Seconds 15
-            $uri = 'https://api.github.com/repos/graceful-v2/makeprofiles_ui/actions/workflows/deploy-production.yml/runs?event=workflow_dispatch&per_page=100'
-            $runs = (Invoke-RestMethod -Headers $headers -Uri $uri).workflow_runs
-            $run = $runs | Where-Object { $_.display_title -eq "MakeProfiles UI $env:REST_SHA" -and $_.head_sha -eq $env:UI_SHA } | Select-Object -First 1
-          } while ((!$run -or $run.status -ne 'completed') -and (Get-Date) -lt $deadline)
-          if (!$run -or $run.conclusion -ne 'success') { throw 'UI release failed or timed out; inspect UI workflow before retrying.' }
-          Write-Output "UI release completed: $($run.html_url)"
+          '@
+          $manager = [ServiceAccessProbe]::OpenSCManager($null, $null, 1)
+          if ($manager -eq [IntPtr]::Zero) { throw "OpenSCManager failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+          try {
+            foreach ($test in @(@('query-status',4),@('enumerate-dependents',8),@('start',16),@('stop',32),@('combined',60))) {
+              $handle = [ServiceAccessProbe]::OpenService($manager, 'MakeProfilesProd', [uint32]$test[1])
+              if ($handle -eq [IntPtr]::Zero) {
+                "$($test[0])=Denied Win32=$([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+              } else {
+                [ServiceAccessProbe]::CloseServiceHandle($handle) | Out-Null
+                "$($test[0])=Allowed"
+              }
+            }
+          } finally { [ServiceAccessProbe]::CloseServiceHandle($manager) | Out-Null }
+          try {
+            $stream = [IO.File]::Open('C:\Apps\hurecomv2rest\profilev2rest.war', [IO.FileMode]::Open, [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $stream.Dispose()
+            'WarWriteHandle=Allowed'
+          } catch {
+            "WarWriteHandle=Denied Exception=$($_.Exception.GetType().Name) HResult=$($_.Exception.HResult)"
+          }
+          $service = Get-Service -Name MakeProfilesProd
+          "ServiceStatus=$($service.Status)"
+          try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8081/templates/get-all' -TimeoutSec 15
+            "RestHealthHttp=$($response.StatusCode)"
+          } catch { 'RestHealthFailed=True' }

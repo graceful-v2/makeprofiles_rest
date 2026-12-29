@@ -35,3 +35,15 @@ Verify the production schema against V001–V007, including existing payment and
 Dispatch REST from master after confirming backups, migrations and readiness. The workflow backs up and hashes the current WAR, restarts only the configured service, checks its local health and restores the previous WAR if health fails. Verify the dedicated workers and candidate journey with an approved account before dispatching UI from master. UI checks REST health, backs up and hashes the existing UI files, copies the build without deleting existing files and restores the backup on failure. Confirm landing page and public URL after deployment.
 
 For manual rollback, stop the dedicated REST service, restore the recorded previous WAR and start the service. Restore the recorded UI backup to the scoped application directory. Verify health and preserve database writes and purchased PDFs. Database restore requires a separate reconciliation plan.
+
+## Manual release without MySQL backup verification
+
+For a release whose operator explicitly accepts the loss of database rollback,
+set `skip_mysql_backup=true` on a manual master dispatch. The REST approval SHA
+must match the exact dispatched commit. Leave `approved_mysql_restore_exception`
+false. This skips SQL archive and restore verification only. PDF backup
+verification, service identity checks, WAR backup and rollback, and health
+checks still run. Automatic releases cannot use this option. A database restore
+cannot be provided by the WAR rollback. Review schema compatibility before
+using this option. The UI can be dispatched separately after REST health is
+verified when the UI coordination secret is unavailable.

@@ -30,7 +30,7 @@ try {
   };
   async function downloadPdf() {
     const pending = page.waitForEvent('download');
-    await page.getByRole('button', {name:'Download', exact:true}).click();
+    await page.getByRole('button', {name:'Download PDF', exact:true}).click();
     const download = await pending;
     const data = await readFile(await download.path());
     const content = data.toString('latin1');
@@ -45,7 +45,7 @@ try {
   }
   async function logout() {
     const pending = track('POST', '/auth/logout');
-    await page.getByRole('button', {name:'Sign out', exact:true}).click();
+    await page.getByRole('button', {name:/Sign out$/}).click();
     await checkStatus(pending, 204);
     await page.waitForFunction(() => sessionStorage.getItem('token') === null);
   }
@@ -68,11 +68,25 @@ try {
   await page.getByLabel('Template', {exact:true}).selectOption('Accessible');
   await page.getByRole('textbox', {name:'Summary', exact:true}).fill('Synthetic profile for the isolated candidate journey.');
   await page.frameLocator('iframe[title="Resume preview"]').getByText('Career DEV Fixture').waitFor();
-  await page.getByRole('button', {name:'Prepare PDF', exact:true}).click();
+  await page.getByRole('button', {name:'Generate PDF', exact:true}).click();
   const purchase = page.getByRole('button', {name:'Use one credit', exact:true});
   await purchase.waitFor({timeout:45_000});
   await page.getByRole('button', {name:'Check PDF readability', exact:true}).click();
   await page.getByText('Candidate name is extractable · Passed').waitFor();
+  if (process.env.MAKEPROFILES_TEST_SCREENSHOTS) {
+    const folder = process.env.MAKEPROFILES_TEST_SCREENSHOTS;
+    await page.mouse.move(0, 0);
+    for (const width of [1366,390]) {
+      await page.setViewportSize({width,height:950});
+      await page.evaluate(() => {
+        window.scrollTo(0,0);
+        document.querySelector('.editor-preview').scrollTop=0;
+      });
+      await page.waitForTimeout(400);
+      await page.screenshot({path:folder+'/candidate-'+width+'.png'});
+    }
+    await page.setViewportSize({width:1366,height:950});
+  }
   await purchase.click();
   const first = await downloadPdf();
 

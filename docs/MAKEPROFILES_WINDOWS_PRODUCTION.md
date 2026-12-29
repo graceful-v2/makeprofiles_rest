@@ -47,3 +47,26 @@ checks still run. Automatic releases cannot use this option. A database restore
 cannot be provided by the WAR rollback. Review schema compatibility before
 using this option. The UI can be dispatched separately after REST health is
 verified when the UI coordination secret is unavailable.
+
+## Protected service separation evidence
+
+If the runner cannot read a HURECOM NSSM configuration, the deployment requires
+an administrator-generated separation record. The runner receives read-only
+access to the record under `C:\Program Files\MakeProfiles-ReleaseEvidence`.
+The record contains service names, artifact paths and fingerprints, never NSSM
+arguments or credentials. It is bound to the host, release SHA, live WAR hash
+and HURECOM process state and expires after 60 minutes.
+
+After reviewing the merged release, use elevated 64-bit PowerShell on
+VMI3272481 from a trusted, administrator-controlled checkout of that exact
+commit. Do not execute scripts as administrator from a runner-writable
+workspace. Run:
+
+```powershell
+.\scripts\New-MakeProfilesSeparationEvidence.ps1 -ReleaseCommit <full-master-sha>
+```
+
+The generator fails if any HURECOM artifact or running Java process cannot be
+verified. It does not modify HURECOM services or registry permissions. Dispatch
+the approved REST release before expiry. Regenerate the record after a service
+restart or live WAR change. Investigate any unresolved service before release.

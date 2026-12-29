@@ -94,3 +94,25 @@ jobs:
               } catch {}
             }
           }
+          $marker='C:\Program Files\MP-4f0d105\makeprofiles-dec29-manual-rollback.json'
+          "RollbackMarkerVisible=$(Test-Path -LiteralPath $marker -PathType Leaf)"
+          $nginx='C:\nginx-1.29.8\conf\nginx.conf'
+          if(Test-Path -LiteralPath $nginx) {
+            $lines=@(Get-Content -LiteralPath $nginx)
+            $depth=0;$start=-1
+            for($i=0;$i -lt $lines.Count;$i++) {
+              $line=($lines[$i] -split '#',2)[0]
+              if($start -lt 0 -and $line -match '^\s*server\s*\{') {$start=$i;$depth=0}
+              if($start -ge 0) {
+                $depth+=([regex]::Matches($line,'\{')).Count-([regex]::Matches($line,'\}')).Count
+                if($depth -le 0) {
+                  $block=@($lines[$start..$i]) -join [char]10
+                  if($block -match '(?m)^\s*server_name\s+[^;]*\bmakeprofiles\.com\b') {
+                    $ports=@([regex]::Matches($block,'proxy_pass\s+https?://(?:127\.0\.0\.1|localhost):(\d+)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)
+                    "MakeProfilesNginxUpstreamPorts=$($ports -join ',')"
+                  }
+                  $start=-1
+                }
+              }
+            }
+          }

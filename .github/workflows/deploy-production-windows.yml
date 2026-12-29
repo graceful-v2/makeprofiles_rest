@@ -33,7 +33,9 @@ jobs:
             try{$stream.CopyTo($mem)}finally{$stream.Dispose()}
             $classText=[Text.Encoding]::UTF8.GetString($mem.ToArray())
             "LegacySourceKeyMatchesWarClass=$($classText.Contains($matchKey.Groups[1].Value))"
-            "LegacyKeyBytes=$([Text.Encoding]::UTF8.GetByteCount($matchKey.Groups[1].Value)); LegacySourceSetsTokenId=$($source -match '\.id\(')"
+            $keyLength=[Text.Encoding]::UTF8.GetByteCount($matchKey.Groups[1].Value)
+            $setsId=$source -match '\.id\('
+            "LegacyKeyBytes=$keyLength; LegacySourceSetsTokenId=$setsId"
             $mem.Dispose()
             $prop=$zip.GetEntry('WEB-INF/classes/application.properties')
             if($prop){

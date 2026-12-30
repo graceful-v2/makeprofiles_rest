@@ -29,7 +29,7 @@ public class CareerToolsController {
 
     public CareerToolsController(ResumeWorkspace resumes, JdbcTemplate db, RestTemplateBuilder http,
             @Value("${MAKEPROFILES_CAREER_AI_KEY:}") String key,
-            @Value("${MAKEPROFILES_CAREER_AI_MODEL:gpt-4.1-mini}") String model) {
+            @Value("${MAKEPROFILES_CAREER_AI_MODEL:gpt-6-luna}") String model) {
         this.resumes = resumes;
         this.db = db;
         this.ai = http.setConnectTimeout(Duration.ofSeconds(5)).setReadTimeout(Duration.ofSeconds(25)).build();
@@ -89,7 +89,7 @@ public class CareerToolsController {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setBearerAuth(key);
-        var payload = Map.of("model", model, "max_completion_tokens", 700,
+        var payload = new java.util.HashMap<String, Object>(Map.of("model", model, "max_completion_tokens", 700,
                 "response_format", Map.of("type", "json_object"),
                 "messages", List.of(
                         Map.of("role", "system", "content", """
@@ -99,7 +99,10 @@ public class CareerToolsController {
                                 For skill discovery, ask whether suggested skills or duties apply. Do not assert them.
                                 Return a JSON object with a single string field named suggestion. Do not use HTML.
                                 """),
-                        Map.of("role", "user", "content", operation + "\n" + context)));
+                        Map.of("role", "user", "content", operation + "\n" + context))));
+        if (model.equals("gpt-6-luna") || model.startsWith("gpt-6-luna-")) {
+            payload.put("reasoning_effort", "none");
+        }
         try {
             var result = ai.postForObject("https://api.openai.com/v1/chat/completions",
                     new HttpEntity<>(payload, headers), JsonNode.class);

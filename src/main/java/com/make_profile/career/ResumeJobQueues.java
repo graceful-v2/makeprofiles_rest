@@ -42,6 +42,8 @@ public class ResumeJobQueues {
             var result = json.readTree(message.getBody());
             resumes.recordResult(result.path("jobId").asText(), result.path("state").asText());
         } catch (Exception invalid) {
+            org.slf4j.LoggerFactory.getLogger(ResumeJobQueues.class)
+                    .warn("Career PDF result rejected ({})", invalid.getClass().getSimpleName());
             channel.basicNack(delivery, false, false);
             return;
         }

@@ -58,8 +58,14 @@ public class ResumeWorkspace {
 
     List<Map<String, Object>> list(long user) {
         return db.queryForList("""
-                SELECT id, title, revision, updated_at FROM mp_resume
-                WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100
+                SELECT r.id, r.title, r.revision, r.updated_at,
+                       IF(JSON_TYPE(r.draft) = 'NULL', 1, 0) AS archived
+                FROM mp_resume r
+                WHERE r.user_id = ? AND (JSON_TYPE(r.draft) <> 'NULL' OR EXISTS (
+                    SELECT 1 FROM mp_resume_version v
+                    JOIN mp_resume_purchase p ON p.version_id=v.id WHERE v.resume_id=r.id
+                ))
+                ORDER BY archived, r.updated_at DESC LIMIT 100
                 """, user);
     }
 

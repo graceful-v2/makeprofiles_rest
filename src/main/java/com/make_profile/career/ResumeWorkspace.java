@@ -64,7 +64,7 @@ public class ResumeWorkspace {
     }
 
     Map<String, Object> load(long user, String id) {
-        var rows = db.queryForList("SELECT id, title, draft, revision FROM mp_resume WHERE id = ? AND user_id = ?", id, user);
+        var rows = db.queryForList("SELECT id, title, draft, revision FROM mp_resume WHERE id = ? AND user_id = ? AND JSON_TYPE(draft) <> 'NULL'", id, user);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         return rows.get(0);
     }
@@ -82,10 +82,26 @@ public class ResumeWorkspace {
         load(user, id);
         int changed = db.update("""
                 UPDATE mp_resume SET draft=?, title=?, revision=revision+1
-                WHERE id=? AND user_id=? AND revision=?
+                WHERE id=? AND user_id=? AND revision=? AND JSON_TYPE(draft) <> 'NULL'
                 """, draft.profile().toString(), draft.title().strip(), id, user, draft.revision());
         if (changed != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "This resume changed in another tab.");
         return load(user, id);
+    }
+
+    void delete(long user, String id, long revision) {
+        load(user, id);
+        // Clear the editable draft while retaining version ownership and purchase history.
+        if (db.update("""
+                UPDATE mp_resume SET draft=CAST('null' AS JSON), revision=revision+1
+                WHERE id=? AND user_id=? AND revision=? AND JSON_TYPE(draft) <> 'NULL'
+                """, id, user, revision) != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This resume changed. Refresh before deleting.");
+        }
+    }
+
+    long availableCredits(long user) {
+        return db.queryForObject("SELECT COALESCE(SUM(FLOOR(credit_available)),0) FROM credits WHERE user_id=? AND credit_available>=1",
+                Long.class, user);
     }
 
     private void validate(Draft draft) {
@@ -128,11 +144,17 @@ public class ResumeWorkspace {
     }
 
     Map<String, Object> enqueue(long user, String principal, String id) throws IOException, MakeProfileException {
-        if (!workerEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PDF generation is unavailable.");
+        return enqueue(user, principal, id, null);
+    }
+
+    Map<String, Object> enqueue(long user, String principal, String id, Long expectedRevision) throws IOException, MakeProfileException {
         var draft = load(user, id);
+        if (expectedRevision != null && ((Number) draft.get("revision")).longValue() != expectedRevision) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This resume changed. Open it and try again.");
+        }
+        if (!workerEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PDF generation is unavailable.");
         JsonNode snapshot = json.readTree(draft.get("draft").toString());
         if (snapshot.path("name").asText().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter your name first.");
-        String html = preview(user, principal, snapshot);
         String version = UUID.randomUUID().toString();
         String job = UUID.randomUUID().toString();
         String selectedTemplate = template(snapshot);
@@ -151,6 +173,22 @@ public class ResumeWorkspace {
                 SELECT j.id FROM mp_pdf_job j JOIN mp_resume_version v ON v.id=j.version_id
                 WHERE v.resume_id=? AND v.revision=?
                 """, String.class, id, draft.get("revision"));
+        return publish(user, principal, storedJob, snapshot);
+    }
+
+    Map<String, Object> restorePurchasedPdf(long user, String principal, String job) throws IOException, MakeProfileException {
+        if (status(user, job).get("purchased_at") == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (!workerEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PDF generation is unavailable.");
+        String snapshot = db.queryForObject("""
+                SELECT v.snapshot FROM mp_resume_version v JOIN mp_pdf_job j ON j.version_id=v.id WHERE j.id=?
+                """, String.class, job);
+        return publish(user, principal, job, json.readTree(snapshot));
+    }
+
+    private Map<String, Object> publish(long user, String principal, String storedJob, JsonNode snapshot) throws IOException, MakeProfileException {
+        if (!Files.isRegularFile(file(storedJob))) {
+            db.update("UPDATE mp_pdf_job SET state='EXPIRED' WHERE id=? AND state='COMPLETED'", storedJob);
+        }
         int claimed = db.update("""
                 UPDATE mp_pdf_job SET state='QUEUED', failure_reason=NULL WHERE id=? AND
                 (state IN ('PENDING','FAILED','EXPIRED') OR
@@ -159,6 +197,7 @@ public class ResumeWorkspace {
         if (claimed == 1) {
             var correlation = new org.springframework.amqp.rabbit.connection.CorrelationData(storedJob);
             try {
+                String html = preview(user, principal, snapshot);
                 String payload = json.writeValueAsString(Map.of("jobId", storedJob, "htmlContent", html,
                         "maxPages", pageLimit(snapshot)));
                 rabbit.convertAndSend("", REQUEST_QUEUE, payload, correlation);
@@ -170,6 +209,8 @@ public class ResumeWorkspace {
                 Thread.currentThread().interrupt();
                 db.update("UPDATE mp_pdf_job SET state='FAILED' WHERE id=? AND state='QUEUED'", storedJob);
             } catch (Exception failure) {
+                org.slf4j.LoggerFactory.getLogger(ResumeWorkspace.class)
+                        .warn("Career PDF job {} publish failed ({})", storedJob, failure.getClass().getSimpleName());
                 db.update("UPDATE mp_pdf_job SET state='FAILED' WHERE id=? AND state='QUEUED'", storedJob);
             }
         }
@@ -188,13 +229,14 @@ public class ResumeWorkspace {
     }
 
     List<Map<String, Object>> versions(long user, String resume) {
-        load(user, resume);
         return db.queryForList("""
                 SELECT v.id, v.revision, v.template_name, v.created_at, j.id AS job_id, j.state, j.pages, p.purchased_at
                 FROM mp_resume_version v JOIN mp_pdf_job j ON j.version_id=v.id
                 LEFT JOIN mp_resume_purchase p ON p.version_id=v.id
-                WHERE v.resume_id=? ORDER BY v.revision DESC LIMIT 100
-                """, resume);
+                JOIN mp_resume r ON r.id=v.resume_id
+                WHERE v.resume_id=? AND r.user_id=? AND (JSON_TYPE(r.draft) <> 'NULL' OR p.purchased_at IS NOT NULL)
+                ORDER BY v.revision DESC LIMIT 100
+                """, resume, user);
     }
 
     Path file(String job) {
@@ -257,9 +299,16 @@ public class ResumeWorkspace {
         transactions.executeWithoutResult(tx -> {
             db.queryForObject("SELECT id FROM user WHERE id=? FOR UPDATE", Long.class, user);
             if (db.queryForObject("SELECT COUNT(*) FROM mp_resume_purchase WHERE version_id=?", Integer.class, version) > 0) return;
+            Integer active = db.queryForObject("""
+                    SELECT IF(JSON_TYPE(r.draft) = 'NULL', 0, 1)
+                    FROM mp_resume r JOIN mp_resume_version v ON v.resume_id=r.id WHERE v.id=? FOR UPDATE
+                    """, Integer.class, version);
+            if (active == null || active == 0) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This draft was removed.");
+            }
             int charged = db.update("""
                     UPDATE credits SET credit_available=credit_available-1, credit_used=COALESCE(credit_used,0)+1
-                    WHERE user_id=? AND credit_available>=1
+                    WHERE user_id=? AND credit_available>=1 ORDER BY id LIMIT 1
                     """, user);
             if (charged != 1) throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, "One credit is required.");
             db.update("INSERT INTO mp_resume_purchase(version_id) VALUES(?)", version);
@@ -270,7 +319,9 @@ public class ResumeWorkspace {
         var row = status(user, job);
         if (!"COMPLETED".equals(row.get("state")) || row.get("purchased_at") == null)
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Purchase this version to download it.");
-        byte[] pdf = Files.readAllBytes(file(job));
+        Path artifact = file(job);
+        if (!Files.isRegularFile(artifact)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This PDF is unavailable.");
+        byte[] pdf = Files.readAllBytes(artifact);
         db.update("INSERT INTO mp_resume_download(version_id) VALUES(?)", row.get("version_id"));
         return pdf;
     }

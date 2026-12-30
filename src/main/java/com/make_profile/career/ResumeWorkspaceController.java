@@ -36,14 +36,25 @@ public class ResumeWorkspaceController {
         return resumes.save(resumes.owner(user.getName()), id, draft);
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(Principal user, @PathVariable String id, @RequestParam long revision) {
+        resumes.delete(resumes.owner(user.getName()), id, revision);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/download-credits")
+    public Map<String, Long> credits(Principal user) {
+        return Map.of("available", resumes.availableCredits(resumes.owner(user.getName())));
+    }
+
     @PostMapping("/preview")
     public Map<String, String> preview(Principal user, @RequestBody JsonNode profile) throws IOException, MakeProfileException {
         return Map.of("html", resumes.preview(resumes.owner(user.getName()), user.getName(), profile));
     }
 
     @PostMapping("/{id}/generate")
-    public Map<String, Object> generate(Principal user, @PathVariable String id) throws IOException, MakeProfileException {
-        return resumes.enqueue(resumes.owner(user.getName()), user.getName(), id);
+    public Map<String, Object> generate(Principal user, @PathVariable String id, @RequestParam(required = false) Long revision) throws IOException, MakeProfileException {
+        return resumes.enqueue(resumes.owner(user.getName()), user.getName(), id, revision);
     }
 
     @GetMapping("/{id}/versions")
@@ -60,6 +71,11 @@ public class ResumeWorkspaceController {
     public ResponseEntity<Void> purchase(Principal user, @PathVariable String id) throws IOException {
         resumes.purchase(resumes.owner(user.getName()), id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/jobs/{id}/restore")
+    public Map<String, Object> restore(Principal user, @PathVariable String id) throws IOException, MakeProfileException {
+        return resumes.restorePurchasedPdf(resumes.owner(user.getName()), user.getName(), id);
     }
 
     @GetMapping("/jobs/{id}/download")

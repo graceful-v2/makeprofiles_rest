@@ -14,6 +14,23 @@ class CareerContractsTest {
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
+    void summaryWritingRequestsReadyToUseTextForSparseInput() {
+        String instructions = CareerToolsController.writingInstructions("Summary");
+        assertTrue(instructions.contains("ready-to-use"));
+        assertTrue(instructions.contains("only a job title"));
+        assertTrue(instructions.contains("Do not ask questions"));
+        assertTrue(instructions.contains("Never invent"));
+    }
+
+    @Test
+    void skillDiscoveryStillRequestsQuestions() {
+        assertTrue(CareerToolsController.writingInstructions("Skill questions")
+                .contains("Ask concise questions"));
+        assertTrue(CareerToolsController.writingInstructions("Career objective")
+                .contains("return usable wording"));
+    }
+
+    @Test
     void passwordHashesVerifyAndStayOutOfResponses() throws Exception {
         var passwords = new PasswordEncryptor();
         String hash = passwords.encryptPassword("fictional password");
